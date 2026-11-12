@@ -70,6 +70,22 @@ ACCOUNT_WALL_PATTERNS = re.compile(
     r'set a password|password requirements|confirm password',
     re.I,
 )
+def registration_form(fields):
+    """An application form that also creates the account (SuccessFactors and
+    the like: CV upload, contact details and "Choose password" on one page),
+    as opposed to a sign-in or registration wall: password fields alongside
+    an upload or a good number of other fields. The applier fills such a form
+    except its passwords, which the candidate chooses."""
+    if not any(f.get('type') == 'password' for f in fields):
+        return False
+    others = [f for f in fields if f.get('type') not in ('password', 'hidden', 'submit', 'button')]
+    return any(f.get('type') == 'file' for f in others) or len(others) >= 6
+
+
+PASSWORD_LEFT = ('The form creates an account: its password fields were left empty for you - '
+                 'choose your password there, then submit.')
+
+
 CAPTCHA_PATTERNS = re.compile(r'recaptcha|hcaptcha|captcha|are you a robot|cloudflare', re.I)
 CLOSED_LISTING_PATTERNS = re.compile(
     r'no longer accepting applications|this job is no longer available|'
@@ -367,6 +383,14 @@ def get_gemini_client():
     return genai.Client(api_key=api_key)
 
 
+def document_kind(filename):
+    """'CV', 'Resume', 'CoverLetter' or 'Dossier' when that is a whole
+    underscore-separated word of a generated document's name, else None."""
+    import re
+    match = re.search(r'(?:^|_)(CV|Resume|CoverLetter|Dossier)(?=_|\.)', filename)
+    return match.group(1) if match else None
+
+
 def application_files(job_id):
     """Return (cv_pdf, cl_pdf, folder) for a job, or (None, None, None)."""
     if not os.path.isdir(OUTPUT_DIR):
@@ -376,11 +400,14 @@ def application_files(job_id):
             folder = os.path.join(OUTPUT_DIR, d)
             cv = cl = None
             for f in os.listdir(folder):
-                if not f.endswith('.pdf') or f.endswith('_Dossier.pdf'):
+                # The document's kind is a whole word of its name, wherever
+                # DOCUMENT_NAME puts it: "..._CV.pdf" or "Name_CV_Company_...".
+                kind = document_kind(f)
+                if not f.endswith('.pdf') or kind in (None, 'Dossier'):
                     continue
-                if 'CoverLetter' in f:
+                if kind == 'CoverLetter':
                     cl = os.path.join(folder, f)
-                elif f.endswith(('_CV.pdf', '_Resume.pdf')) or 'CV' in f:
+                elif kind in ('CV', 'Resume'):
                     cv = os.path.join(folder, f)
             return cv, cl, folder
     return None, None, None
@@ -620,6 +647,10 @@ def plan_start(link, apply_url, apply_type, safe):
     """
     if apply_url:
         return 'direct', apply_url
+    # An advert pasted as text, uploaded or linked as a PDF has no page to
+    # apply from: the employer's application link is needed.
+    if not link or link.lower().split('?')[0].endswith('.pdf'):
+        return 'needs_link', None
     if not safe:
         return 'linkedin', link
     if link and not mode.is_linkedin(link):
@@ -968,6 +999,14 @@ async def create_or_signin_account(page, client, profile, job_id):
                 except Exception:
                     pass
             if not await submit_form(page, r'^(create account|sign up|register|continue|submit)\b'):
+                # Nothing was registered and the password was never saved: do
+                # not leave it typed in, where the candidate could submit an
+                # account with a password nobody knows.
+                for pw in pw_fields:
+                    try:
+                        await page.locator(f'[data-jsapply="{pw["idx"]}"]').fill('')
+                    except Exception:
+                        pass
                 return False, f'Could not find the create-account button at {domain}.'
             await pause(page, 5000)
             after = await page.evaluate(COLLECT_FIELDS_JS)
@@ -1191,8 +1230,11 @@ async def preflight_problems(page, unanswered, fill_errors):
     problems = []
     if unanswered:
         problems.append(f'{len(unanswered)} question(s) the profile could not answer')
-    if fill_errors:
-        problems.append(f'{len(fill_errors)} field(s) that refused input')
+    refused = [e for e in fill_errors if e != PASSWORD_LEFT]
+    if PASSWORD_LEFT in fill_errors:
+        problems.append('the account password is yours to choose')
+    if refused:
+        problems.append(f'{len(refused)} field(s) that refused input')
     try:
         empty = await page.evaluate(EMPTY_REQUIRED_JS)
     except Exception:
@@ -1276,6 +1318,15 @@ async def fill_wizard(page, client, profile, job, cv_path, cl_path, attachments,
         await dismiss_cookie_banner(page)
         body = await page.evaluate(COLLECT_FIELDS_JS)
         fields, page_text = body['fields'], body['text']
+        # A form that creates the account as it goes: everything but the
+        # password is filled; the password is the candidate's to choose, and
+        # the form is never sent without it.
+        combined = registration_form(fields)
+        if any(f.get('type') == 'password' for f in fields):
+            fields = [f for f in fields if f.get('type') != 'password']
+            if combined and PASSWORD_LEFT not in all_errors:
+                all_errors.append(PASSWORD_LEFT)
+                lines.append(f'Step {step}: {PASSWORD_LEFT}')
 
         if CAPTCHA_PATTERNS.search(page_text):
             lines.append(f'Step {step}: stopped at a CAPTCHA - finish this one by hand.')
@@ -1294,6 +1345,10 @@ async def fill_wizard(page, client, profile, job, cv_path, cl_path, attachments,
             step_name = heading.group(1).strip()
 
         filled = 0
+        # Set on every step: a step with nothing left to map (only password
+        # fields, held back for the candidate) used to reach the uploads with
+        # no plan at all - an UnboundLocalError that failed the whole job.
+        plan = None
         if fields:
             plan = ask_model(client, MAPPING_PROMPT.format(
                 profile=yaml.safe_dump(profile, allow_unicode=True, sort_keys=False),
@@ -1308,6 +1363,8 @@ async def fill_wizard(page, client, profile, job, cv_path, cl_path, attachments,
             if kind == 'confirmation':
                 lines.append(f'Step {step}: reached a confirmation page - the application appears to be in.')
                 break
+            if kind == 'login_or_register' and combined:
+                kind = 'application_form'
             if kind and kind != 'application_form':
                 lines.append(
                     f'Step {step}: stopped - this page is a "{kind}", not part of the '
@@ -1894,6 +1951,10 @@ async def apply_actions(page, actions, fields=None, cover_letter=None):
                               'asked for the cover letter but none could be read')
                 continue
             value = value.replace(COVER_LETTER_MARKER, cover_letter)
+        # Only fields the model was shown: a password left for the candidate
+        # is not in the list, and must not be filled by a guessed index.
+        if fields is not None and action.get('idx') not in by_idx:
+            continue
         selector = f'[data-jsapply="{action.get("idx")}"]'
         locator = page.locator(selector)
         field = by_idx.get(action.get('idx')) or {}
@@ -1940,8 +2001,14 @@ async def snap(page, job_id, tag):
         return None
 
 
-async def process_job(page, client, profile, job, auto_submit=False):
-    """Fill one application. Returns (new_status, note)."""
+async def process_job(page, client, profile, job, auto_submit=False, resume_page=None, login_pause=None):
+    """Fill one application. Returns (new_status, note).
+
+    `login_pause` (a dict): instead of giving up at a sign-in / registration wall,
+    return ('login_needed', note) with the wall's tab in login_pause['page'], left
+    open for the candidate to log in. `resume_page`: carry on from that tab,
+    as it is now - the navigation to the posting is skipped, so a login made
+    there by hand is kept."""
     job_id, title, company, link, description = job
 
     cv_path, cl_path, folder = application_files(job_id)
@@ -1951,15 +2018,24 @@ async def process_job(page, client, profile, job, auto_submit=False):
     trace = Trace(job_id, folder)
     attachments = attachment_paths(profile)
     # The DACH dossier (generator.build_dossier): letter, CV and certificates in one PDF.
-    dossier = next((os.path.join(folder, f) for f in sorted(os.listdir(folder)) if f.endswith('_Dossier.pdf')), None)
+    dossier = next((os.path.join(folder, f) for f in sorted(os.listdir(folder))
+                    if f.endswith('.pdf') and document_kind(f) == 'Dossier'), None)
     if dossier:
         attachments['dossier'] = dossier
     cover_letter = cover_letter_body(folder, cl_path)
     apply_url, apply_type = db.get_apply_target(job_id)
+    if resume_page is not None:
+        return await _walk_to_form(resume_page, client, profile, job, auto_submit, trace, attachments,
+                                   cover_letter, cv_path, cl_path, folder, login_pause)
     how, start = plan_start(link, apply_url, apply_type, safe_mode())
     if how == 'needs_link':
         trace.write_manifest(job, 'needs_employer_link', False)
-        return 'approved', NEEDS_EMPLOYER_LINK + f'\nPosting: {link}\nDocuments: {folder}'
+        if link and 'linkedin.com' in link.lower():
+            return 'approved', NEEDS_EMPLOYER_LINK + f'\nPosting: {link}\nDocuments: {folder}'
+        return 'approved', ("This job was added as text or a PDF, so there is no application page to "
+                            "start from. Paste the employer's application link into this job's "
+                            "'Employer application link' on the dashboard, then Fill Now or Apply Now "
+                            f"again.\nDocuments: {folder}")
     if how == 'direct':
         target, mode = await open_direct(page, start, trace)
     elif how == 'easy_apply':
@@ -1992,6 +2068,22 @@ async def process_job(page, client, profile, job, auto_submit=False):
             f'{job_id}_apply_lookup_failure.png in the applications folder.'
         )
 
+    return await _walk_to_form(target, client, profile, job, auto_submit, trace, attachments,
+                               cover_letter, cv_path, cl_path, folder, login_pause)
+
+
+async def _walk_to_form(target, client, profile, job, auto_submit, trace, attachments,
+                        cover_letter, cv_path, cl_path, folder, login_pause=None):
+    """From the employer's page to a filled form. Returns (new_status, note)."""
+    job_id, title, company, link, description = job
+
+    def blocked(note):
+        """A sign-in / registration wall: paused for the candidate to log in
+        when the run allows it; otherwise the job keeps its status with a note."""
+        if login_pause is not None:
+            login_pause['page'] = target
+        return 'login_needed', note
+
     # An employer's apply link often lands on the job description first, so walk
     # forward until we are actually looking at an application form. Never fill a
     # page that is not one - job pages carry newsletter and job-alert signups.
@@ -2008,16 +2100,20 @@ async def process_job(page, client, profile, job, auto_submit=False):
         if CAPTCHA_PATTERNS.search(page_text):
             return 'failed', f'Blocked by a CAPTCHA / bot check at {apply_url}. Needs a human, ideally over VNC.'
 
-        if ACCOUNT_WALL_PATTERNS.search(page_text) or any(f.get('type') == 'password' for f in fields):
+        # Whatever allow_account_creation says: a form that creates the account
+        # as part of applying is filled, and its password is the candidate's.
+        combined = registration_form(fields)
+        if not combined and (ACCOUNT_WALL_PATTERNS.search(page_text)
+                             or any(f.get('type') == 'password' for f in fields)):
             allowed = (profile.get('policies') or {}).get('allow_account_creation', False)
             if not allowed:
-                return 'account_required', (
+                return blocked(
                     f'The employer requires creating an account or signing in before the form can be '
                     f'filled, so nothing was entered. Apply manually at: {apply_url}\n'
                     f'Documents ready in: {folder}'
                 )
             if account_attempted:
-                return 'account_required', (
+                return blocked(
                     f'Still behind an account wall at {apply_url} after an account attempt.\n'
                     f'{account_note}\nDocuments ready in: {folder}'
                 )
@@ -2025,7 +2121,7 @@ async def process_job(page, client, profile, job, auto_submit=False):
             ok, account_note = await create_or_signin_account(target, client, profile, job_id)
             print(f'  -> account: {account_note}')
             if not ok:
-                return 'account_required', f'{account_note}\nApply at: {apply_url}\nDocuments ready in: {folder}'
+                return blocked(f'{account_note}\nApply at: {apply_url}\nDocuments ready in: {folder}')
             await dismiss_cookie_banner(target)
             await pause(target, 2000)
             continue
@@ -2043,6 +2139,8 @@ async def process_job(page, client, profile, job, auto_submit=False):
             if not plan:
                 return 'failed', f'Could not map the form fields (every model failed) at {apply_url}.'
 
+            if plan.get('page_kind') == 'login_or_register' and combined:
+                break                       # the application form, account included
             if plan.get('page_kind') == 'login_or_register':
                 allowed = (profile.get('policies') or {}).get('allow_account_creation', False)
                 if allowed and not account_attempted:
@@ -2054,9 +2152,9 @@ async def process_job(page, client, profile, job, auto_submit=False):
                         await dismiss_cookie_banner(target)
                         await pause(target, 2000)
                         continue
-                    return 'account_required', (
+                    return blocked(
                         f'{account_note}\nApply at: {apply_url}\nDocuments ready in: {folder}')
-                return 'account_required', (
+                return blocked(
                     f'The apply link leads to a sign-in / registration page. Apply manually at: {apply_url}\n'
                     f'Documents ready in: {folder}'
                 )
@@ -2230,7 +2328,7 @@ def release_profile_lock(profile_dir=None):
 REVIEW_OUTCOMES = (('ready_to_submit', 'form(s) left open for review'),
                    ('easy_apply', 'Easy Apply left for you'),
                    ('applied', 'submitted'),
-                   ('account_required', 'need an account'),
+                   ('login_needed', 'need you to log in'),
                    ('failed', 'failed'))
 
 
@@ -2251,49 +2349,108 @@ def review_summary(results):
     return ', '.join(parts)
 
 
-async def run_applications(limit=None, job_ids=None, auto_submit=False, include_blocked=False):
+JOB_COLUMNS = 'job_id, title, company, link, description'
+# The job the applier is working on right now. Its status is left as it was
+# while it runs - a temporary status dropped the card into Pending Eval - and
+# the dashboard reads this to tag the card "Applying..." and keep its hands off.
+APPLYING = set()
+# Jobs paused at a sign-in / registration wall, their tab left open for the
+# candidate to log in: job_id -> (row, submit, tab, note). The dashboard's
+# Continue sends the job back through the queue with resume=True.
+WAITING_LOGIN = {}
+
+
+def _job_rows(job_ids):
+    """The jobs' rows, in the order asked for."""
+    if not job_ids:
+        return []
+    conn = db.get_connection()
+    marks = ','.join('?' for _ in job_ids)
+    rows = conn.execute(f'SELECT {JOB_COLUMNS} FROM jobs WHERE job_id IN ({marks})', list(job_ids)).fetchall()
+    conn.close()
+    by_id = {row[0]: row for row in rows}
+    return [by_id[j] for j in job_ids if j in by_id]
+
+
+async def run_applications(limit=None, job_ids=None, auto_submit=False, queue=None):
     """Fill applications for approved jobs. Returns a per-job result list.
 
     limit=None means every approved job. A partial batch is worse than it
     looks: a filled form that gets closed is not saved anywhere, so the job
     reads as done on the board while the work is gone.
+
+    `queue` (the dashboard's): a callable `queue(final=False)` returning the
+    jobs added since it was last asked, as [(job_id, submit, batch), ...] -
+    each with its own Apply Now (submit) or Fill Now choice. The run takes
+    its work from it, asks again after every job and while filled forms wait
+    for review, and opens each new job in another tab of the same browser.
+    It finishes only when `queue(final=True)` has nothing more; from then on
+    the dashboard starts a new run for the next job.
     """
     if not acquire_run_lock():
         print('Another application run is already in progress; not starting a second one.')
+        if queue:
+            queue(final=True, discard=True)
         return []
 
     db.init_db()
     profile = load_profile()
-    if auto_submit and submit_blocked_by_profile(profile):
+    submit_blocked = submit_blocked_by_profile(profile)
+    if auto_submit and submit_blocked:
         print(f'policies.{SUBMIT_POLICY_KEY} is true in profile.yaml: filling only, '
               f'nothing will be submitted.', flush=True)
         auto_submit = False
     client = get_gemini_client()
     if not llm.configured():
         release_run_lock()
+        if queue:
+            queue(final=True, discard=True)
         raise RuntimeError('No model configured: set INFOMANIAK_API_TOKEN, ANTHROPIC_API_KEY or GEMINI_API_KEY.')
 
-    conn = db.get_connection()
-    cursor = conn.cursor()
-    if job_ids:
-        placeholders = ','.join('?' for _ in job_ids)
-        cursor.execute(
-            f'SELECT job_id, title, company, link, description FROM jobs WHERE job_id IN ({placeholders})',
-            job_ids,
-        )
-    else:
-        statuses = '"approved", "account_required"' if include_blocked else '"approved"'
-        query = ('SELECT job_id, title, company, link, description FROM jobs '
-                 f'WHERE status IN ({statuses}) ORDER BY score DESC')
-        if limit:
-            cursor.execute(query + ' LIMIT ?', (limit,))
-        else:
-            cursor.execute(query)
-    jobs = cursor.fetchall()
-    conn.close()
+    def take(final=False):
+        """[(row, submit, tab), ...] newly queued - tab is the open page a
+        job paused at a login wall resumes in, else None; with final=True
+        the dashboard also learns the run is ending when there is nothing."""
+        items = queue(final=final) if queue else []
+        work = []
+        fresh = []
+        for item in items:
+            job_id, submit, batch = item[0], item[1], item[2]
+            resume = len(item) > 3 and item[3]
+            if resume:
+                if job_id in WAITING_LOGIN:
+                    row, submit, tab, _ = WAITING_LOGIN.pop(job_id)
+                    # Its tab closed meanwhile: start the job over in a new one.
+                    closed = getattr(tab, 'is_closed', lambda: False)()
+                    work.append((row, submit, None if closed else tab))
+                continue
+            if batch:
+                notify.add(job_id)
+            fresh.append((job_id, bool(submit) and not submit_blocked))
+        submits = dict(fresh)
+        work.extend((row, submits[row[0]], None) for row in _job_rows([j for j, _ in fresh]))
+        return work
 
-    if not jobs:
+    notify = set()
+    if queue:
+        work = take()
+    else:
+        if job_ids:
+            jobs = _job_rows(job_ids)
+            if len(jobs) > 1:
+                notify.update(row[0] for row in jobs)
+        else:
+            conn = db.get_connection()
+            query = (f'SELECT {JOB_COLUMNS} FROM jobs '
+                     "WHERE status = 'approved' ORDER BY score DESC")
+            jobs = conn.execute(query + (' LIMIT ?' if limit else ''), (limit,) if limit else ()).fetchall()
+            conn.close()
+            notify.update(row[0] for row in jobs)      # a batch from the command line
+        work = [(row, auto_submit, None) for row in jobs]
+    if not work:
         print('No approved jobs to apply for.')
+        if queue:
+            queue(final=True)
         release_run_lock()
         return []
 
@@ -2306,9 +2463,12 @@ async def run_applications(limit=None, job_ids=None, auto_submit=False, include_
     os.makedirs(profile_dir, exist_ok=True)
     if not release_profile_lock(profile_dir):
         release_run_lock()
+        if queue:
+            queue(final=True, discard=True)
         raise RuntimeError('The browser profile is in use by another run (the scraper or an '
                            'add-by-link fetch). Try again when it has finished.')
     launch = mode.open_employer_session if safe else mode.open_linkedin_session
+    stopped = False
     async with async_playwright() as p:
         browser = await launch(p,
             headless=False,
@@ -2316,125 +2476,200 @@ async def run_applications(limit=None, job_ids=None, auto_submit=False, include_
         )
         page = browser.pages[0] if browser.pages else await browser.new_page()
 
-        for index, job in enumerate(jobs, start=1):
-            if progress_tracker.is_stop_requested():
-                print('Stop requested; halting applications.', flush=True)
-                break
-            free_mb = available_memory_mb()
-            if free_mb is not None and free_mb < MIN_FREE_MB:
-                print(f'Only {free_mb}MB RAM available; stopping the batch so other '
-                      f'services on this host keep running.', flush=True)
-                break
-            job_id, title, company = job[0], job[1], job[2]
-            progress_tracker.set_status(f'Applying: {company}', index, len(jobs))
-            print(f'[{index}/{len(jobs)}] {company} - {title}')
-
-            db.update_job_status(job_id, 'applying')
-            # Every job gets its own tab. Sharing one meant the next job's
-            # goto() navigated straight over the form the last one had just
-            # filled, and a form's values are not saved anywhere - so the work
-            # was gone while the board still said ready_to_submit.
-            before = set(browser.pages)
-            job_page = await browser.new_page()
-            try:
-                status, note = await process_job(job_page, client, profile, job, auto_submit)
-            except Exception as e:
-                status, note = 'failed', f'Unexpected error while applying: {type(e).__name__}: {e}'
-
-            db.update_job_status(job_id, status)
-            db.add_job_note(job_id, note)
-            results.append({'job_id': job_id, 'company': company, 'status': status,
-                            'unanswered': unanswered_questions(note)})
-            print(f'  -> {status}', flush=True)
-
-            # Keep this job's tabs only while a human still has to finish the
-            # form. Anything else closes straight away: each tab costs ~150MB
-            # of Chromium, which matters on a host shared with other services.
-            job_tabs = [p for p in browser.pages if p not in before]
-            keeping = status == 'ready_to_submit' and (
-                not MAX_OPEN_REVIEW_TABS or len(review_tabs) < MAX_OPEN_REVIEW_TABS)
-            if keeping:
-                review_tabs.extend(p for p in job_tabs if p not in review_tabs)
-            else:
-                for extra in job_tabs:
-                    if extra in review_tabs:
-                        continue
-                    try:
-                        await extra.close()
-                    except Exception:
-                        pass
-            await pause(page, 3000)
-
-        # Hold the filled forms open so a human can check and submit them.
-        if any(r['status'] == 'ready_to_submit' for r in results):
-            # Measured from the last time anything changed, not from the end of
-            # the run. A flat timer closed the browser while the forms were
-            # being filled in by hand, losing work that cannot be recovered -
-            # nothing persists a half-finished form.
-            idle_minutes = int(os.environ.get('APPLY_REVIEW_IDLE_MINUTES', '120'))
-            print(f'\n{len(browser.pages) - 1} filled form(s) left open for review.')
-            print(f'Check and submit them, then press "Close forms" on the dashboard. '
-                  f'They close on their own only after {idle_minutes} min with no activity.')
-
-            async def tab_signature():
-                """What the held tabs look like right now."""
-                marks = []
-                for tab in browser.pages[1:]:
-                    try:
-                        marks.append(tab.url)
-                        # The values, not just the field count: typing into a
-                        # long answer changes nothing else on the page, and a
-                        # signature that missed it closed the tab mid-sentence.
-                        marks.append(await tab.evaluate(
-                            '''() => {
-                                let h = 0;
-                                const s = Array.from(document.querySelectorAll(
-                                    "input,select,textarea")).map(e =>
-                                    e.type === "file" ? String(e.files.length)
-                                    : (e.checked ? "1" : "0") + e.value).join("|")
-                                    + "|" + (document.title || "");
-                                for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0;
-                                return String(h);
-                            }'''))
-                    except Exception:
-                        marks.append('gone')
-                return '\n'.join(marks)
-
-            last_change = time.monotonic()
-            previous = await tab_signature()
-            while True:
+        async def fill(items):
+            """Fill (or apply to) each job, each in a tab of its own. False
+            when the run has to stop."""
+            pending = list(items)
+            while pending:
                 if progress_tracker.is_stop_requested():
-                    print('Stop requested; closing the browser.')
-                    break
-                if len(browser.pages) <= 1:
-                    print('All review tabs were closed by hand; finishing.')
-                    break
-                idle = time.monotonic() - last_change
-                if idle >= idle_minutes * 60:
-                    print(f'No activity for {idle_minutes} min; closing the review tabs.')
-                    break
-                progress_tracker.set_status(
-                    f'Done - {review_summary(results)}. Check the open forms, then '
-                    f'press "Close forms". Closing after {idle_minutes} min idle '
-                    f'({int((idle_minutes * 60 - idle) // 60)} min left).',
-                    len(results), len(results), awaiting_review=True
-                )
-                await asyncio.sleep(5)
-                current = await tab_signature()
-                if current != previous:
-                    previous = current
-                    last_change = time.monotonic()
+                    print('Stop requested; halting applications.', flush=True)
+                    return False
+                free_mb = available_memory_mb()
+                if free_mb is not None and free_mb < MIN_FREE_MB:
+                    print(f'Only {free_mb}MB RAM available; stopping the batch so other '
+                          f'services on this host keep running.', flush=True)
+                    return False
+                job, submit, resume_tab = pending.pop(0)
+                job_id, title, company = job[0], job[1], job[2]
+                index = len(results) + 1
+                total = index + len(pending)
+                progress_tracker.set_status(f'Applying: {company}', index, total)
+                print(f'[{index}/{total}] {company} - {title}' + ('' if submit else ' (fill only)'))
 
+                APPLYING.add(job_id)
+                # Every job gets its own tab. Sharing one meant the next job's
+                # goto() navigated straight over the form the last one had just
+                # filled, and a form's values are not saved anywhere - so the work
+                # was gone while the board still said ready_to_submit.
+                before = set(browser.pages)
+                # A job resumed after a login carries on in its own tab.
+                job_page = resume_tab if resume_tab is not None else await browser.new_page()
+                login_pause = {} if queue else None
+                try:
+                    status, note = await process_job(job_page, client, profile, job, submit,
+                                                     resume_page=resume_tab, login_pause=login_pause)
+                except Exception as e:
+                    status, note = 'failed', f'Unexpected error while applying: {type(e).__name__}: {e}'
+                APPLYING.discard(job_id)
+                job_tabs = [p for p in browser.pages if p not in before]
+                if resume_tab is not None and resume_tab not in job_tabs:
+                    job_tabs.append(resume_tab)
+
+                if status == 'login_needed' and login_pause is None:
+                    # From the command line nobody can press Continue: the job
+                    # keeps its status, the note says what to do.
+                    db.add_job_note(job_id, note)
+                    results.append({'job_id': job_id, 'company': company, 'status': status,
+                                    'unanswered': []})
+                    for extra in job_tabs:
+                        try:
+                            await extra.close()
+                        except Exception:
+                            pass
+                    continue
+                if status == 'login_needed':
+                    # Paused, not given up: the tab stays open for the
+                    # candidate to log in; the status is left as it was.
+                    WAITING_LOGIN[job_id] = (job, submit, login_pause.get('page') or job_page, note)
+                    review_tabs.extend(p for p in job_tabs if p not in review_tabs)
+                    print('  -> waiting for you to log in, then press Continue on the dashboard', flush=True)
+                    await pause(page, 1000)
+                    pending.extend(take())
+                    continue
+
+                db.update_job_status(job_id, status)
+                db.add_job_note(job_id, note)
+                results.append({'job_id': job_id, 'company': company, 'status': status,
+                                'unanswered': unanswered_questions(note)})
+                print(f'  -> {status}', flush=True)
+
+                # Keep this job's tabs only while a human still has to finish the
+                # form. Anything else closes straight away: each tab costs ~150MB
+                # of Chromium, which matters on a host shared with other services.
+                if status != 'ready_to_submit':
+                    review_tabs[:] = [t for t in review_tabs if t not in job_tabs]
+                keeping = status == 'ready_to_submit' and (
+                    not MAX_OPEN_REVIEW_TABS or len(review_tabs) < MAX_OPEN_REVIEW_TABS)
+                if keeping:
+                    review_tabs.extend(p for p in job_tabs if p not in review_tabs)
+                else:
+                    for extra in job_tabs:
+                        if extra in review_tabs:
+                            continue
+                        try:
+                            await extra.close()
+                        except Exception:
+                            pass
+                await pause(page, 3000)
+                # Jobs queued meanwhile join the end of this pass.
+                pending.extend(take())
+            return True
+
+        async def tab_signature():
+            """What the held tabs look like right now."""
+            marks = []
+            for tab in browser.pages[1:]:
+                try:
+                    marks.append(tab.url)
+                    # The values, not just the field count: typing into a
+                    # long answer changes nothing else on the page, and a
+                    # signature that missed it closed the tab mid-sentence.
+                    marks.append(await tab.evaluate(
+                        '''() => {
+                            let h = 0;
+                            const s = Array.from(document.querySelectorAll(
+                                "input,select,textarea")).map(e =>
+                                e.type === "file" ? String(e.files.length)
+                                : (e.checked ? "1" : "0") + e.value).join("|")
+                                + "|" + (document.title || "");
+                            for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0;
+                            return String(h);
+                        }'''))
+                except Exception:
+                    marks.append('gone')
+            return '\n'.join(marks)
+
+        idle_minutes = int(os.environ.get('APPLY_REVIEW_IDLE_MINUTES', '120'))
+        while True:
+            if not await fill(work):
+                stopped = True
+                break
+            # Hold the filled forms open so a human can check and submit them,
+            # and keep taking newly queued jobs meanwhile.
+            if (any(r['status'] == 'ready_to_submit' for r in results) or WAITING_LOGIN) \
+                    and len(browser.pages) > 1:
+                # Measured from the last time anything changed, not from the end of
+                # the run. A flat timer closed the browser while the forms were
+                # being filled in by hand, losing work that cannot be recovered -
+                # nothing persists a half-finished form.
+                print(f'\n{len(browser.pages) - 1} filled form(s) left open for review.')
+                print(f'Check and submit them, then press "Close forms" on the dashboard. '
+                      f'They close on their own only after {idle_minutes} min with no activity.')
+                last_change = time.monotonic()
+                previous = await tab_signature()
+                while True:
+                    if progress_tracker.is_stop_requested():
+                        print('Stop requested; closing the browser.')
+                        stopped = True
+                        break
+                    more = take()
+                    if more:
+                        if not await fill(more):
+                            stopped = True
+                            break
+                        last_change = time.monotonic()
+                        previous = await tab_signature()
+                        continue
+                    if len(browser.pages) <= 1:
+                        print('All review tabs were closed by hand; finishing.')
+                        break
+                    idle = time.monotonic() - last_change
+                    if idle >= idle_minutes * 60:
+                        print(f'No activity for {idle_minutes} min; closing the review tabs.')
+                        break
+                    done = [review_summary(results)] if results else []
+                    if WAITING_LOGIN:
+                        done.append(f'{len(WAITING_LOGIN)} waiting for you to log in - then press '
+                                    f'Continue on the job')
+                    progress_tracker.set_status(
+                        f'Done - {"; ".join(done)}. Check the open forms, then '
+                        f'press "Close forms". Closing after {idle_minutes} min idle '
+                        f'({int((idle_minutes * 60 - idle) // 60)} min left).',
+                        len(results), len(results), awaiting_review=True
+                    )
+                    await asyncio.sleep(5)
+                    current = await tab_signature()
+                    if current != previous:
+                        previous = current
+                        last_change = time.monotonic()
+                if stopped:
+                    break
+            # Ending: anything queued in the meantime is done first.
+            work = take(final=True)
+            if not work:
+                break
+
+        # Jobs still waiting for a login when the run ends stay where they
+        # were (Approved), with a note: log in and press Fill Now again.
+        for job_id, (row, _, _, note) in list(WAITING_LOGIN.items()):
+            db.add_job_note(job_id, note + '\nThe run ended before you pressed Continue: log in '
+                                           'on the employer\'s site, then press Fill Now again.')
+            results.append({'job_id': job_id, 'company': row[2], 'status': 'login_needed',
+                            'unanswered': []})
+        WAITING_LOGIN.clear()
         await browser.close()
 
+    APPLYING.clear()
+    if queue and stopped:
+        queue(final=True, discard=True)        # Stop / Close forms ends the queue too
     progress_tracker.clear_status()
     release_run_lock()
-    single = bool(job_ids) and len(jobs) == 1
+    single = len(results) == 1 and not notify
     # The dashboard always says what happened. Email is for batches only:
     # filling one form at a time is something you are sat in front of, and a
     # mail per form buries the summaries that are actually worth reading.
     progress_tracker.set_result(run_summary(results, single=single))
-    if not single:
+    if notify:
         _notify(results, single=False)
     return results
 
@@ -2443,7 +2678,7 @@ STATUS_WORDS = {
     'applied': 'submitted',
     'easy_apply': 'LinkedIn Easy Apply - left for you to apply by hand',
     'ready_to_submit': 'filled, waiting for you to submit',
-    'account_required': 'blocked - the employer wants an account',
+    'login_needed': 'waiting at the employer\'s sign-in page - log in, then Fill Now again',
     'failed': 'failed',
 }
 
@@ -2462,7 +2697,7 @@ def run_summary(results, single=False):
         headline = {
             'applied': f'Applied to {j["company"]}.',
             'ready_to_submit': f'{j["company"]}: form filled, waiting for you to submit.',
-            'account_required': f'{j["company"]} needs an account before the form can be filled.',
+            'login_needed': f'{j["company"]} wants you to sign in before the form can be filled.',
             'failed': f'{j["company"]}: could not fill the form.',
             'easy_apply': f'{j["company"]} only takes LinkedIn Easy Apply - apply by hand, about three clicks.',
         }.get(j['status'], f'{j["company"]}: {j["word"]}.')
@@ -2481,16 +2716,16 @@ def run_summary(results, single=False):
         parts.append(plural(counts['ready_to_submit'], 'form') + ' filled')
     if counts['easy_apply']:
         parts.append(plural(counts['easy_apply'], 'Easy Apply job') + ' left for you')
-    if counts['account_required']:
-        parts.append(plural(counts['account_required'], 'job') + ' needs an account')
+    if counts['login_needed']:
+        parts.append(plural(counts['login_needed'], 'job') + ' needs you to log in')
     if counts['failed']:
         parts.append(plural(counts['failed'], 'failure'))
     for status, n in counts.items():
-        if status not in ('applied', 'ready_to_submit', 'account_required', 'failed', 'easy_apply'):
+        if status not in ('applied', 'ready_to_submit', 'login_needed', 'failed', 'easy_apply'):
             parts.append(f'{n} {status}')
 
     headline = ', '.join(parts[:-1]) + (' and ' if len(parts) > 1 else '') + parts[-1]
-    return {'ok': not (counts['failed'] or counts['account_required']),
+    return {'ok': not (counts['failed'] or counts['login_needed']),
             'headline': headline[0].upper() + headline[1:] + '.',
             'single': False, 'jobs': jobs}
 
@@ -2560,11 +2795,9 @@ if __name__ == '__main__':
     parser.add_argument('--limit', type=int, default=None,
                         help='Cap how many approved jobs to process (default: all)')
     parser.add_argument('--job-id', action='append', help='Apply for specific job id(s) only')
-    parser.add_argument('--include-blocked', action='store_true',
-                        help='Also retry jobs parked in Account Required')
     parser.add_argument('--submit', action='store_true',
                         help='Submit applications that pass every pre-submit check')
     args = parser.parse_args()
 
     asyncio.run(run_applications(limit=args.limit, job_ids=args.job_id,
-                                 auto_submit=args.submit, include_blocked=args.include_blocked))
+                                 auto_submit=args.submit))

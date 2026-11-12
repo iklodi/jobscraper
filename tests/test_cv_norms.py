@@ -1,4 +1,5 @@
 """Regional CV norms: which apply to a job, and what they change in the CV."""
+import os
 import base64
 import io
 
@@ -133,3 +134,116 @@ def test_the_dossier_joins_letter_cv_and_chosen_attachments(tmp_path, monkeypatc
     del profile['dossier']                         # default: every attachment
     assert generator.build_dossier(str(out), str(tmp_path / 'cl.pdf'), str(tmp_path / 'cv.pdf'),
                                    profile) == ['diplomas', 'reference_letter']
+
+
+def test_the_dossier_is_only_built_when_asked_for(monkeypatch):
+    swiss = cv_norms.for_job('Zurich, Switzerland', home='switzerland')
+    monkeypatch.delenv('BUILD_DOSSIER', raising=False)
+    assert not cv_norms.dossier_wanted(swiss)
+    assert 'enclosed' not in cv_norms.prompt_block(swiss), 'the letter must not promise enclosures'
+    monkeypatch.setenv('BUILD_DOSSIER', '1')
+    assert cv_norms.dossier_wanted(swiss)
+    assert 'enclosed' in cv_norms.prompt_block(swiss)
+    assert not cv_norms.dossier_wanted(cv_norms.for_job('London, United Kingdom', home='switzerland'))
+
+
+def test_document_names_follow_the_setting(monkeypatch):
+    import applier
+    monkeypatch.delenv('DOCUMENT_NAME', raising=False)
+    assert generator.document_name('CV', 'Example', '20260101', '.pdf') == '20260101_Example_CV.pdf'
+    monkeypatch.setenv('DOCUMENT_NAME', 'Surname_{doc}_{company}_{date}')
+    assert generator.document_name('CoverLetter', 'Example', '20260101', '.docx') == \
+        'Surname_CoverLetter_Example_20260101.docx'
+    monkeypatch.setenv('DOCUMENT_NAME', 'no doc here {date}')
+    assert generator.document_name('CV', 'Example', '20260101', '.pdf') == '20260101_Example_CV.pdf'
+    for name, kind in (('Surname_CV_Example_20260101.pdf', 'CV'), ('20260101_Example_CV.pdf', 'CV'),
+                       ('Surname_CoverLetter_Example_20260101.pdf', 'CoverLetter'),
+                       ('20260101_Example_Resume.pdf', 'Resume'), ('20260101_Example_Dossier.pdf', 'Dossier'),
+                       ('20260101_CVS_Health_CV.pdf', 'CV'), ('1234_CVS_Pharmacist.pdf', None)):
+        assert applier.document_kind(name) == kind, name
+
+
+def test_the_applier_finds_documents_under_either_naming(tmp_path, monkeypatch):
+    import applier
+    folder = tmp_path / '20260101_Example_job1'
+    folder.mkdir()
+    for name in ('Surname_CV_Example_20260101.pdf', 'Surname_CoverLetter_Example_20260101.pdf',
+                 'job1_Example_Advert.pdf'):
+        (folder / name).write_bytes(b'%PDF-1.4')
+    monkeypatch.setattr(applier, 'OUTPUT_DIR', str(tmp_path))
+    cv, cl, _ = applier.application_files('job1')
+    assert cv.endswith('Surname_CV_Example_20260101.pdf')
+    assert cl.endswith('Surname_CoverLetter_Example_20260101.pdf')
+
+
+def test_file_names_carry_a_short_company_name():
+    for name, short in (("Office de l'exemple professionnel OEXP - Amt für Beispiele ABS", 'OEXP'),
+                        ('International Example Committee (IXC)', 'IXC'),
+                        ('Example Group Services AG', 'ExampleServices'),
+                        ('Banque Exemplaire Internationale', 'BEI'),
+                        ('Zürcher Beispielbank', 'ZurcherBeispielbank'),
+                        ('Example AG', 'Example'),
+                        ('', 'Company')):
+        assert generator.short_company(name) == short, name
+
+
+def test_a_removal_never_empties_a_section(tmp_path):
+    doc = Document()
+    for text in ('Summary of a long career, ' * 6, 'EXPERIENCE', 'Did one thing well.', 'Did another thing.',
+                 'INTERESTS', 'Cycling, swimming, languages.', 'LANGUAGES', 'English (fluent)'):
+        doc.add_paragraph(text)
+    base, out = tmp_path / 'base.docx', tmp_path / 'out.docx'
+    doc.save(base)
+    generator.adapt_cv(str(base), str(out), {'cv_summary': 'New summary. ' * 10, 'cv_replacements': [],
+                                             'cv_removals': ['Cycling, swimming', 'Did another thing']})
+    texts = [p.text for p in Document(out).paragraphs]
+    assert 'Cycling, swimming, languages.' in texts, 'the only line under INTERESTS stays'
+    assert 'Did another thing.' not in texts, 'a bullet with others beside it can go'
+    generator.adapt_cv(str(base), str(out), {'cv_summary': 'x' * 120, 'cv_replacements': [],
+                                             'cv_removals': ['INTERESTS', 'Cycling, swimming']})
+    texts = [p.text for p in Document(out).paragraphs]
+    assert 'INTERESTS' not in texts and 'Cycling, swimming, languages.' not in texts, 'heading and all: allowed'
+
+
+def test_french_typography_keeps_the_colon_with_its_word():
+    import locales
+    pairs = dict(locales.spelling('French', 'switzerland'))
+    assert pairs[' :'] == ' :' and pairs[' ?'] == ' ?'
+    assert ('ß', 'ss') in locales.spelling('German', 'switzerland')
+    assert locales.spelling('English', 'switzerland') == ()
+
+
+def test_a_long_cv_is_shrunk_until_it_fits(tmp_path):
+    from docx.shared import Pt
+    doc = Document()
+    run = doc.add_paragraph().add_run('Text')
+    run.font.size = Pt(10)
+    doc.styles['Normal'].font.size = Pt(10)
+    path = str(tmp_path / 'cv.docx')
+    doc.save(path)
+    sizes = []
+
+    def count(pdf):                      # fits once the text is at 90% or less
+        size = Document(path).paragraphs[0].runs[0].font.size.pt
+        sizes.append(size)
+        return 2 if size <= 9 else 3
+    scale, pages = generator.fit_to_pages(path, 2, convert=lambda p: None, count=count)
+    assert (scale, pages) == (0.9, 2) and sizes == [9.5, 9.0], 'each try from the original, not compounded'
+    assert Document(path).styles['Normal'].font.size.pt == 9.0, 'styles shrink too'
+    assert not os.path.exists(path + '.unscaled')
+    scale, pages = generator.fit_to_pages(path, 1, convert=lambda p: None, count=lambda pdf: 3)
+    assert scale is None and pages == 3, 'nothing fits: says so'
+
+
+def test_the_page_cap_is_a_setting(monkeypatch):
+    monkeypatch.setenv('CV_MAX_PAGES', '2')
+    assert generator.max_cv_pages() == 2
+    for value in ('', '0', 'two'):
+        monkeypatch.setenv('CV_MAX_PAGES', value)
+        assert generator.max_cv_pages() is None
+
+
+def test_shortening_starts_with_the_summary_and_the_skills():
+    norms = cv_norms.for_job('Zurich, Switzerland', home='switzerland')
+    block = cv_norms.prompt_block(norms, page_limit=2)
+    assert block.index('summary') < block.index('skills') < block.index('bullet points') < block.index('cv_removals')

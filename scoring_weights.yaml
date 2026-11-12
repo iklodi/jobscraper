@@ -10,7 +10,7 @@ default:
   location: 20        # heavily: a job in the wrong place rarely makes up for it
   salary: 8
   language: 6
-  employer: 3
+  employer: 3         # mostly reputation: well known / public / international high, startups lower, fake jobs 0
   growth: 3
 
 # Per-model sets, so the score means the same whichever model answers

@@ -104,14 +104,59 @@ DEFAULT_TRUNK = '0'
 
 # A letter's greeting and closing by language, standard usage; a country's
 # own `closings` override these.
+# dear: how a named person is greeted, or None where a formal letter to
+#   someone the candidate does not know never names them (French: "Madame,"
+#   or "Monsieur," - and only when the advert gives the title - else
+#   "Madame, Monsieur,"). team: the greeting without a name.
+# familiar: greetings too familiar for a stranger, replaced by `team` (or by
+#   `dear` and the name); formal: greetings that are fine as written.
+# note: the rule, as the writing prompt states it.
 LETTER_FORMULAS = {
-    'french': {'dear': 'Bonjour', 'team': 'Madame, Monsieur,', 'closing': 'Cordialement,'},
-    'german': {'dear': 'Guten Tag', 'team': 'Sehr geehrte Damen und Herren,', 'closing': 'Mit freundlichen Grüßen'},
-    'italian': {'dear': 'Gentile', 'team': 'Gentili Signore e Signori,', 'closing': 'Cordiali saluti,'},
-    'spanish': {'dear': 'Estimado/a', 'team': 'Estimados señores:', 'closing': 'Atentamente,'},
+    'french': {'dear': None, 'team': 'Madame, Monsieur,', 'closing': 'Cordialement,',
+               'formal': ('madame', 'monsieur', 'bonjour madame', 'bonjour monsieur'),
+               'note': 'Greeting: never "Cher", "Chère" or a first name - the reader is a stranger. '
+                       'Write "Madame," or "Monsieur," only if the advert gives the person\'s title '
+                       '(Mme, M.), otherwise "Madame, Monsieur,".'},
+    'german': {'dear': 'Guten Tag', 'team': 'Sehr geehrte Damen und Herren,', 'closing': 'Mit freundlichen Grüßen',
+               'familiar': ('liebe ', 'lieber ', 'hallo ', 'hi '),
+               'note': 'Greeting: never "Liebe", "Lieber" or "Hallo" - the reader is a stranger. Write '
+                       '"Sehr geehrte Frau <surname>," or "Sehr geehrter Herr <surname>," only if the advert '
+                       'gives the title, otherwise "Guten Tag <first name> <surname>," or, without a name, '
+                       '"Sehr geehrte Damen und Herren,".'},
+    'italian': {'dear': 'Gentile', 'team': 'Gentili Signore e Signori,', 'closing': 'Cordiali saluti,',
+                'familiar': ('caro ', 'cara ', 'ciao ')},
+    'spanish': {'dear': 'Estimado/a', 'team': 'Estimados señores:', 'closing': 'Atentamente,',
+                'familiar': ('querido ', 'querida ', 'hola ')},
     'dutch': {'dear': 'Beste', 'team': 'Geachte heer, mevrouw,', 'closing': 'Met vriendelijke groet,'},
     'portuguese': {'dear': 'Caro/a', 'team': 'Exmos. Senhores,', 'closing': 'Com os melhores cumprimentos,'},
 }
+
+
+def formal_greeting(line, forms):
+    """The letter's first line made fit for a stranger, in `forms`'s
+    language: a familiar or first-name greeting becomes the formal one."""
+    first = line.strip()
+    low = first.lower()
+    if not first or len(first) > 60 or first[-1] in '.!?':
+        return first                       # not a greeting: a letter that has none
+    if forms.get('dear') is None:
+        # Only the formal openings stand; anything else ("Chère Lauraine,",
+        # "Bonjour Lauraine,") becomes the nameless one.
+        if any(low.startswith(f) for f in forms.get('formal', ())):
+            return first if first[-1:] in ',:' else first + ','
+        return forms['team']
+    for familiar in forms.get('familiar', ()):
+        if low.startswith(familiar):
+            name = first[len(familiar):].strip().rstrip(',:').strip()
+            return f"{forms['dear']} {name}," if len(name.split()) >= 2 else forms['team']
+    return first
+
+
+def greeting_note(language):
+    """The writing prompt's rule for greeting a stranger in `language`, or ''."""
+    forms = letter_formulas(language)
+    return (forms or {}).get('note', '')
+
 
 # Language name -> the suffix of its HOME_CITY_<code> setting.
 LANGUAGE_CODES = {'english': 'EN', 'french': 'FR', 'german': 'DE', 'italian': 'IT', 'spanish': 'ES',
@@ -174,11 +219,23 @@ def letter_formulas(language, country=None):
     return None
 
 
+# A language's own typography, wherever it is written. French puts a space
+# before : ; ! ? and inside « » - a non-breaking one, or a justified line
+# pushes "Certifications :" apart and leaves the colon at the right margin.
+TYPOGRAPHY = {
+    'french': ((' :', '\u00a0:'), (' ;', '\u00a0;'), (' !', '\u00a0!'), (' ?', '\u00a0?'),
+               ('« ', '«\u00a0'), (' »', '\u00a0»')),
+}
+
+
 def spelling(language, country):
-    """(from, to) replacements for documents in `language` for a job in `country`."""
+    """(from, to) replacements for documents in `language` for a job in
+    `country`: the country's spelling, then the language's typography."""
     lang = (language or '').lower()
     rules = info(country).get('spelling', {})
-    return next((pairs for name, pairs in rules.items() if name in lang), ())
+    own = next((pairs for name, pairs in rules.items() if name in lang), ())
+    typography = next((pairs for name, pairs in TYPOGRAPHY.items() if name in lang), ())
+    return tuple(own) + tuple(typography)
 
 
 def phone_code(country):

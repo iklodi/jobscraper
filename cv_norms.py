@@ -27,6 +27,9 @@ import locales
 # pages: (fewest, most). statement: open with a short personal statement.
 # referees: end with "Referees available upon request".
 # dossier: one PDF of letter, CV, diplomas and references is expected upfront.
+# It is built only with BUILD_DOSSIER=1 in .env (off by default: usually
+# the CV and the letter are enough); `dossier_note` is then added to the
+# writing prompt.
 REGIONS = {
     'north_america': {
         'label': 'US & Canada',
@@ -62,10 +65,10 @@ REGIONS = {
         'label': 'DACH',
         'countries': ('germany', 'austria', 'switzerland', 'liechtenstein'),
         'term': 'CV', 'local_term': 'Lebenslauf', 'photo': 'expected', 'pages': (1, 2), 'dossier': True,
-        'notes': ('A professional headshot is standard, though legally optional.',
-                  'Employers expect the whole dossier upfront: the cover letter may say that the CV, '
-                  'diplomas and reference letters (Arbeitszeugnisse / certificats de travail) are '
-                  'enclosed.'),
+        'notes': ('A professional headshot is standard, though legally optional.',),
+        'dossier_note': ('Employers expect the whole dossier upfront: the cover letter may say that the CV, '
+                         'diplomas and reference letters (Arbeitszeugnisse / certificats de travail) are '
+                         'enclosed.'),
     },
     'southern_europe_benelux': {
         'label': 'Southern Europe & Benelux',
@@ -160,6 +163,14 @@ def for_job(*places, hq_country=None, language=None, home=None):
     return norms
 
 
+def dossier_wanted(norms):
+    """Build the region's application dossier PDF? Only where the region
+    expects one and BUILD_DOSSIER is on (default off)."""
+    import os
+    on = os.environ.get('BUILD_DOSSIER', '').strip().lower() in ('1', 'true', 'yes', 'on')
+    return bool(norms and norms.get('dossier') and on)
+
+
 def page_target(norms, template_pages):
     """The most pages the CV should run to: the region's maximum, never more
     than the template's own length."""
@@ -167,6 +178,11 @@ def page_target(norms, template_pages):
         return template_pages
     most = norms['pages'][1]
     return min(most, template_pages) if template_pages else most
+
+
+# How the model is to make a CV shorter: the summary and the skills list run
+# long far more often than the experience does.
+SHORTEN_ORDER = 'To shorten the CV, cut in this order: first the summary (cv_summary: at most 3 short sentences, about 60 words), then the skills paragraph (keep only the 12-15 skills most relevant to this role, replacing the whole block as the skills rule says), then the experience bullet points, and only last remove the oldest or least relevant detail with cv_removals.'
 
 
 def prompt_block(norms, page_limit=None):
@@ -178,7 +194,8 @@ def prompt_block(norms, page_limit=None):
     lines.append(f"- The document is called a {norms['term']}"
                  + (f" ({norms['local_term']})" if norms.get('local_term') else '') + '.')
     if page_limit:
-        lines.append(f"- The CV must fit on {page_limit} page{'s' if page_limit > 1 else ''}: shorten bullet "
-                     "points, and use cv_removals for the oldest or least relevant detail if needed.")
+        lines.append(f"- The CV must fit on {page_limit} page{'s' if page_limit > 1 else ''}. " + SHORTEN_ORDER)
     lines += [f'- {note}' for note in norms.get('notes', ())]
+    if dossier_wanted(norms) and norms.get('dossier_note'):
+        lines.append(f"- {norms['dossier_note']}")
     return '\n'.join(lines) + '\n'

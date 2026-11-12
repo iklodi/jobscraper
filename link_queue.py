@@ -140,7 +140,10 @@ async def fetch_pending(max_jobs=None, pause=PAUSE, on_progress=None, only=None)
                         on_progress(f'Reading advert {index + 1} of {len(jobs)}...')
                     page = await context.new_page()
                     try:
-                        data = await by_link._read_page(page, url)
+                        # A PDF advert is downloaded and read; a browser
+                        # would only offer to save it.
+                        data = (by_link.read_pdf_link(url) if by_link.is_pdf_link(url)
+                                else await by_link._read_page(page, url))
                     except Exception as e:
                         print(f'  -> {url}: could not load ({type(e).__name__})')
                         failed(job_id)

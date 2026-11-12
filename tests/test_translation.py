@@ -111,12 +111,36 @@ def test_regenerate_passes_the_dropdowns(tmp_path, monkeypatch):
         def start(self):
             pass
     monkeypatch.setattr('threading.Thread', Inline)
+    monkeypatch.setattr(dashboard, 'WRITING', set())
     client = dashboard.app.test_client()
-    client.post('/api/jobs/1/regenerate', json={'instructions': '', 'cv_language': 'German',
-                                                 'cl_language': 'bad; value'})
+    db.update_job_status('1', 'applied')
+    res = client.post('/api/jobs/1/regenerate', json={'instructions': '', 'cv_language': 'German',
+                                                       'cl_language': 'bad; value'})
+    assert res.get_json() == {'success': True, 'writing_assets': True}
+    assert db.get_job_status('1') == 'applied', 'regenerating never moves the job'
+    assert client.get('/api/jobs/1').get_json()['writing_assets'] is True
+    assert client.post('/api/jobs/1/regenerate', json={}).status_code == 409, 'already being written'
+    dashboard.WRITING.clear()
     client.post('/api/jobs/1/regenerate', json={'instructions': ''})
     assert calls[0][1]['cv_language'] == 'German' and calls[0][1]['cl_language'] is None
     assert calls[1][1]['cv_language'] is None and calls[1][1]['cl_language'] is None
+    assert db.get_job_status('1') == 'applied'
+
+
+def test_a_failed_regeneration_leaves_the_job_where_it_was(tmp_path, monkeypatch):
+    import sqlite3
+    path = str(tmp_path / 'jobs.db')
+    monkeypatch.setattr(db, 'DB_FILE', path)
+    db.init_db()
+    db.add_job('1', 'Role', 'Example AG', '', 'text', 'x')
+    db.update_job_status('1', 'to_apply')
+    conn = db.get_connection()
+    generator._record_failure(conn.cursor(), '1', None, 'model unreachable')
+    conn.commit()
+    conn.close()
+    assert db.get_job_status('1') == 'to_apply'
+    notes = [r[0] for r in sqlite3.connect(path).execute("SELECT note FROM job_history WHERE job_id = '1'")]
+    assert 'The documents could not be written: model unreachable' in notes
 
 
 def test_swiss_german_has_no_eszett(tmp_path):
@@ -135,7 +159,8 @@ def test_national_spelling_follows_the_jobs_country():
     assert generator.spelling_for('German', 'Zurich, Switzerland')
     assert generator.spelling_for('German', '', 'Bern, Schweiz')
     assert not generator.spelling_for('German', 'Berlin, Germany', None)
-    assert not generator.spelling_for('French', 'Geneva, Switzerland')
+    assert ('ß', 'ss') not in generator.spelling_for('French', 'Geneva, Switzerland'), \
+        'French gets its typography only'
     assert not generator.spelling_for('German', 'Bern', 'Bern')           # no country named
 
 
@@ -145,3 +170,29 @@ def test_review_summary_counts_open_forms_apart():
                + [{'status': 'applied'}] * 1 + [{'status': 'failed'}] * 2)
     assert applier.review_summary(results) == ('2 form(s) left open for review, 22 Easy Apply '
                                                'left for you, 1 submitted, 2 failed')
+
+
+def test_regenerating_shows_its_steps(tmp_path, monkeypatch):
+    import app as dashboard
+    path = str(tmp_path / 'jobs.db')
+    monkeypatch.setattr(db, 'DB_FILE', path)
+    monkeypatch.setattr(dashboard, 'DB_FILE', path)
+    db.init_db()
+    db.add_job('1', 'Role', 'Example AG', '', 'text', 'x')
+    monkeypatch.setattr('importlib.reload', lambda module: module)
+    client = dashboard.app.test_client()
+    seen = {}
+
+    async def generate_for_job(job_id, instructions, final_status=None, cv_language=None,
+                               cl_language=None, on_progress=None):
+        on_progress('Writing the CV and cover letter texts')
+        on_progress('Translating the CV into French')
+        seen['during'] = client.get('/api/jobs/1').get_json()
+    monkeypatch.setattr(generator, 'generate_for_job', generate_for_job)
+    dashboard.bg_generate('1', None)
+    during = seen['during']
+    assert during['writing_assets'] is True
+    assert [m for _, m in during['writing_steps']] == ['Writing the CV and cover letter texts',
+                                                        'Translating the CV into French']
+    after = client.get('/api/jobs/1').get_json()
+    assert after['writing_assets'] is False and after['writing_steps'] == []

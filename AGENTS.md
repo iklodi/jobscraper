@@ -246,6 +246,11 @@ office's country writes it (`locales.letter_formulas`: "Freundliche Grüsse"
 in Switzerland, "Mit freundlichen Grüßen" in Germany); the date follows that
 country too, and the candidate's HOME_COUNTRY where the letter's country is
 unknown. A
+greeting too familiar for a stranger is made formal the same way
+(`locales.formal_greeting`, and the rule is stated in the prompt via
+`greeting_note`): never "Cher/Chère" or a first name in French ("Madame,
+Monsieur," unless the advert gives the title), never "Liebe/Lieber" in
+German. A
 failed CV translation leaves it in English with a note in the job's history.
 The job's track and its description go into the prompt, so a business
 analyst application reads like one (`track_vocabulary`). A country's own
@@ -260,6 +265,11 @@ sums higher lifts its composites, which is how calibration works. `fit()`
 makes each model's set the default × (all models' mean / its mean) per factor,
 then scales it so the same share of the comparison's jobs passes one mark.
 
+Generated files are named by `generator.document_name` from `DOCUMENT_NAME`
+(default `{date}_{company}_{doc}`); the applier and the dashboard tell a CV
+from a letter by `{doc}` as a whole underscore-separated word
+(`applier.document_kind`), never by position, so keep `{doc}` in the pattern.
+
 ### `cv_norms.py` — how a CV is expected to look where the job is
 Regional norms (`REGIONS`, hard-coded): the document's name (a résumé in the
 US and Canada), the photo rule, page range, personal details to leave out or
@@ -272,9 +282,14 @@ US/UK-headquartered employer hires in English in a photo-standard country
 personal-detail lines, adds a nationality line (from profile.yaml) or the
 referees line; the file is named `_Resume` in North America; the page limit
 is the region's maximum, never above the template (`CV_PAGE_LIMIT=template`
-keeps the old rule); `build_dossier` writes `_Dossier.pdf` (letter, CV,
+keeps the old rule), and never above `CV_MAX_PAGES`, which is enforced: a CV
+still too long after the model's retry has its type and spacing scaled down
+(`fit_to_pages`, 95% to 80%) until the PDF fits. Removals never empty a
+section (`adapt_cv`); `build_dossier` writes `_Dossier.pdf` (letter, CV,
 profile.yaml `dossier:` attachments), which the applier offers as
-`dossier`. Each job's history records what was done ("CV norms for ...").
+`dossier` - only with `BUILD_DOSSIER=1` (`cv_norms.dossier_wanted`; off by
+default, the CV and the letter usually being enough, and the letter then
+promises no enclosures). Each job's history records what was done ("CV norms for ...").
 
 ### `locales.py` — what differs by country
 One table (`COUNTRIES`): names in a country's own languages, its languages,
@@ -318,7 +333,14 @@ caller goes through `llm.chat_json`; none has its own provider code. Decline
 emails pass `private=True`: Infomaniak and Claude only.
 
 ### `generate_from_url.py`
-One advert by URL, for the dashboard's + button. With several links in its
+One advert by URL, for the dashboard's + button - or by its text: pasted
+(`/api/jobs/from-text`) or from an uploaded PDF (`/api/jobs/from-pdf`), both
+through `run_for_text`, with an id from the text (`text-<sha1>`), no link,
+and source `text` / `pdf` (the PDF kept as `CVS_DIR/jobs/<id>_advert.pdf`).
+A link that serves a PDF (`is_pdf_link`) is downloaded over HTTP and read
+(`read_pdf_link`), never opened in the browser, here and in `link_queue`.
+The applier needs the employer's link for jobs with no page or a PDF link
+(`plan_start` -> `needs_link`). The metadata comes from `llm.chat_json`. With several links in its
 box (pasted one per line, or from an uploaded text file or saved page, parsed
 by `/api/links/parse` with `link_queue.urls_in`), the button instead calls
 `/api/jobs/from-urls` → `link_queue.add_and_read`: queue them, read them now
@@ -335,7 +357,7 @@ sign-in wall is reported, not worked around.
 
 ### `app.py` / `static/app.js` / `templates/index.html`
 Flask dashboard. Columns: Pending Eval (`new`), To Do, Approved, Applied,
-Interviewing, Declined, Failed, Account Required, Discarded (status `rejected`; the
+Interviewing, Declined, Failed, Discarded (status `rejected`; the
 label changed, the status did not) — every one ordered by last
 modification, newest first, unless its sort control (added to every column by
 `addSortControls` in `app.js`, remembered per column) picks date added, score
@@ -372,12 +394,11 @@ what the next run will search for.
 | `applied` | Submitted — set only when the applier pressed submit itself, or by hand. |
 | `interviewing` | Set by hand. |
 | `declined` | The employer turned the application down: by hand (with a reason) or from LinkedIn's decline email. Never hidden. |
-| `account_required` | The employer wants an account before the form can be filled. |
 | `failed` | No apply button, closed listing, CAPTCHA, or unmappable fields. |
-| `generating` / `evaluating` / `applying` | Transient, while a background run holds the job. |
+| `generating` / `evaluating` / `applying` | Transient, while a background run holds the job. The dashboard no longer sets `generating`: Approve and Regenerate write documents without changing the status (`generator.generate_for_job(final_status=None)`); `app.WRITING` lists those jobs and the API reports `writing_assets`, which the card shows as "Writing documents". |
 
 **Protected statuses.** `approved`, `ready_to_submit`, `easy_apply`,
-`applied`, `interviewing`, `declined` and `account_required` record a person's decision
+`applied`, `interviewing` and `declined` record a person's decision
 (`db.PROTECTED_STATUSES`). Re-evaluating, regenerating or re-adding a job by
 link must leave it in one of those — a new score informs, it does not undo an
 application.
@@ -438,6 +459,30 @@ Do not weaken these. Each one exists because it failed once.
   LinkedIn (`applier.plan_start`). A job with only a LinkedIn link stays
   Approved with a note asking for the employer link; do not add a fallback to
   the posting.
+- **One run, fed by a queue.** Fill Now and Apply Now on the dashboard add the
+  job to `app.APPLY_QUEUE` (with its own submit choice) and start a run only
+  if none is active; the run (`run_applications(queue=...)`) takes newly
+  queued jobs after every job and while forms wait for review, in a new tab
+  of the same browser, and ends only when `queue(final=True)` is empty. Never
+  answer a click with "busy", and never start a second browser on the profile.
+  Stop / Close forms ends the run and drops what is still queued (those jobs
+  stay Approved).
+- **A sign-in wall pauses the job, it does not end it.** `process_job` returns
+  `login_needed` with the wall's tab (`login_pause`); the run keeps that tab
+  open, lists the job in `applier.WAITING_LOGIN` (the card shows "Log in, then
+  Continue") and goes on with the queue. Continue (`/api/jobs/<id>/continue`)
+  queues it as a resume, and `_walk_to_form` carries on from that tab as it is
+  now - never navigating away, which would lose the login. The job's status
+  never changes while paused; a run that ends first leaves it where it was
+  with a note. There is no Account Required status any more (`db.init_db`
+  moved jobs parked there back to Approved).
+- **A form that creates the account is filled, not paused.** SuccessFactors
+  and similar put the CV upload, contact details and "Choose password" on one
+  page (`registration_form`: password fields plus an upload or 6+ other
+  fields). Everything but the passwords is filled; password fields are never
+  shown to the model nor filled by index (`apply_actions` skips an idx it
+  was not given), and the gate never submits such a form (`PASSWORD_LEFT`).
+  The candidate chooses the password. A plain sign-in page still pauses.
 - **Every job gets its own tab**, and a filled form stays open until it has been
   idle — values unchanged — for `APPLY_REVIEW_IDLE_MINUTES`. Nothing persists a
   half-filled form, so a closed tab is lost work.

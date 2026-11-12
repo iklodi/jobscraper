@@ -109,6 +109,10 @@ def generate_tailored_texts(groq_client, gemini_client, job, cv_text, dossier_te
         language_instruction = f"- Language Instruction: The user asked for the cover letter in {cl_language}. YOU MUST WRITE THE COVER LETTER ENTIRELY IN {cl_language}, the greeting and the closing formula included, whatever language the job description is in."
     else:
         language_instruction = f"- Language Instruction: The job description is in {jd_language}. Unless the user's custom instructions ask for another language, YOU MUST WRITE THE COVER LETTER ENTIRELY IN {jd_language}, the greeting and the closing formula included (never \"Dear\" or \"Sincerely\" in a letter that is not in English)." if jd_language else ""
+    # How a stranger is greeted in the letter's language (locales.py).
+    note = locales.greeting_note(cl_language or jd_language)
+    if note and language_instruction:
+        language_instruction += ' ' + note
     
     candidate_name = os.environ.get('CANDIDATE_NAME', 'Jane Doe')
     
@@ -164,6 +168,31 @@ def adapt_cv(base_cv_path, new_cv_path, texts):
     replacements = texts.get('cv_replacements', [])
     removals = texts.get('cv_removals', [])
     
+    # Removals never empty a section: the only text under a heading
+    # ("INTERESTS", "LANGUAGES") stays unless the heading itself is removed -
+    # asked to shorten the CV, the model took the interests line and left
+    # the heading standing alone.
+    paragraphs = [p for p in doc.paragraphs if p.text.strip()]
+    is_heading = lambda t: len(t) <= 40 and t.upper() == t and any(c.isalpha() for c in t)
+    section_of, current = {}, None
+    for p in paragraphs:
+        text = p.text.strip()
+        if is_heading(text):
+            current = p
+        else:
+            section_of[p._p] = current
+    removed = set()
+    wanted = lambda text: any(rem.strip() and rem.strip() in text for rem in removals)
+
+    def only_text_left(p):
+        heading = section_of.get(p._p)
+        if heading is None or wanted(heading.text.strip()):
+            return False
+        # Keyed by the XML element: python-docx makes new paragraph objects
+        # on every access, so the objects themselves never compare equal.
+        return not any(section_of.get(q._p) is heading and q._p is not p._p and q._p not in removed
+                       for q in paragraphs)
+
     replaced_summary = False
     for p in doc.paragraphs:
         p_text = p.text.strip()
@@ -182,7 +211,8 @@ def adapt_cv(base_cv_path, new_cv_path, texts):
             continue
             
         # 2. Check Removals
-        if any(rem.strip() and rem.strip() in p_text for rem in removals):
+        if wanted(p_text) and not only_text_left(p):
+            removed.add(p._p)
             delete_paragraph(p)
             continue
             
@@ -318,6 +348,61 @@ def apply_cv_norms(path, norms, profile=None):
         done.append(norms['warning'])
     done += norms.get('reasons', [])
     return done
+
+
+DEFAULT_DOCUMENT_NAME = '{date}_{company}_{doc}'
+SHORT_COMPANY_LENGTH = 20
+LEGAL_FORMS = {'ag', 'sa', 'gmbh', 'sarl', 'sagl', 'ltd', 'limited', 'inc', 'llc', 'llp', 'plc', 'se',
+               'nv', 'bv', 'spa', 'srl', 'sas', 'kg', 'co', 'corp', 'corporation', 'group', 'holding'}
+NAME_FILLERS = {'de', 'du', 'des', 'la', 'le', 'les', 'l', 'd', 'of', 'the', 'and', 'for', 'fur', 'und',
+                'der', 'die', 'das', 'et', 'di', 'del', 'della', 'y', 'en'}
+
+
+def short_company(company, limit=SHORT_COMPANY_LENGTH):
+    """The company as file names carry it: letters and digits only, plain
+    ASCII ("für" -> "fur": some upload forms reject the rest), and short.
+    Its acronym whenever it has one - a word of 3-8 capitals, one in
+    brackets included ("Office de l'exemple professionnel OEXP - Amt für
+    Beispiele ABS" -> "OEXP", "International Example Committee (IXC)" ->
+    "IXC", "XYZ Group Services AG" -> "XYZ"); else the name CamelCased
+    without its legal form when that fits in `limit`, else the initials of
+    its significant words ("Banque Exemplaire Internationale" -> "BEI")."""
+    import re
+    import unicodedata
+    text = unicodedata.normalize('NFKD', company or '').encode('ascii', 'ignore').decode()
+    every = re.findall(r'[A-Za-z0-9]+', text)
+    acronyms = [w for w in every if w.isupper() and w.isalpha() and 3 <= len(w) <= 8
+                and w.lower() not in LEGAL_FORMS | NAME_FILLERS]
+    if acronyms:
+        return acronyms[0]
+    words = [w for w in every if w.lower() not in LEGAL_FORMS] or every
+    camel = lambda ws: ''.join(w[:1].upper() + w[1:] for w in ws)
+    if not words:
+        return 'Company'
+    if len(camel(words)) <= limit:
+        return camel(words)
+    # Too long and no acronym: make one from the significant words' initials
+    # ("Banque Exemplaire Internationale" -> "BEI"); a single long word is cut.
+    significant = [w for w in words if w.lower() not in NAME_FILLERS] or words
+    if len(significant) >= 2:
+        return ''.join(w[0].upper() for w in significant)[:8]
+    return camel(significant)[:limit]
+
+
+def document_name(doc, company, date, ext):
+    """A generated document's file name, from DOCUMENT_NAME in .env: a
+    pattern with {doc} (CV, Resume, CoverLetter, Dossier), {company} (letters
+    and digits only) and {date} (YYYYMMDD), e.g. "Surname_{doc}_{company}_{date}".
+    {doc} is required - the applier and the dashboard tell the files apart by
+    it - so a pattern without it falls back to the default. Characters a file
+    name cannot hold are dropped."""
+    import re
+    pattern = os.environ.get('DOCUMENT_NAME', '').strip() or DEFAULT_DOCUMENT_NAME
+    if '{doc}' not in pattern:
+        pattern = DEFAULT_DOCUMENT_NAME
+    name = pattern.replace('{doc}', doc).replace('{company}', company).replace('{date}', date)
+    name = re.sub(r'[\\/:*?"<>|\s]+', '_', name).strip('._') or f'{date}_{company}_{doc}'
+    return name + ext
 
 
 def build_dossier(dossier_path, cl_pdf, cv_pdf, profile):
@@ -518,6 +603,27 @@ def translate_docx(path, language):
     doc.save(path)
 
 
+# Legal forms at the end of a company's name, as written in adverts.
+LEGAL_FORM_RE = None
+
+
+def without_legal_form(name):
+    """The company's name without its legal form at the end ("Example Schweiz
+    AG" -> "Example Schweiz", "Example S.A." -> "Example", "Example GmbH & Co.
+    KG" -> "Example"); a name that is nothing but one is left alone."""
+    import re
+    global LEGAL_FORM_RE
+    if LEGAL_FORM_RE is None:
+        forms = (r'AG', r'SA', r'S\.?\s?A\.?', r'GmbH', r'S[aà]rl', r'S\.?\s?[aà]\.?\s?r\.?\s?l\.?', r'Sagl',
+                 r'Ltd\.?', r'Limited', r'Inc\.?', r'LLC', r'L\.?L\.?P\.?', r'plc', r'PLC', r'SE', r'N\.?V\.?',
+                 r'B\.?V\.?', r'S\.?p\.?A\.?', r'S\.?r\.?l\.?', r'SAS', r'KG', r'KGaA', r'AB', r'ASA', r'Oy',
+                 r'Corp\.?', r'Co\.?', r'&\s*Co\.?')
+        LEGAL_FORM_RE = re.compile(r'(?:[\s,]+(?:' + '|'.join(forms) + r'))+\s*$')
+    text = (name or '').strip()
+    short = LEGAL_FORM_RE.sub('', text).strip(' ,-')
+    return short or text
+
+
 def sanitize_generated_texts(texts, company, location, jd_language, requested=None):
     """Deterministic guards for AI output fields that end up verbatim in the documents."""
     import re
@@ -527,6 +633,15 @@ def sanitize_generated_texts(texts, company, location, jd_language, requested=No
     dc = (texts.get('display_company') or '').strip()
     if not dc or dc.lower() in ('hiring team', 'unknown', 'n/a', 'none'):
         texts['display_company'] = company
+    # A letter names the company without its legal form: "Example Hiring
+    # Team", "my interest in Example", never "Example AG Hiring Team".
+    texts['display_company'] = without_legal_form(texts['display_company'])
+    body = texts.get('cover_letter_body') or ''
+    for name in {company or '', dc}:
+        short = without_legal_form(name)
+        if name and short != name:
+            body = body.replace(name, short)
+    texts['cover_letter_body'] = body
 
     # HQ: drop 'Unknown'-style fragments; fall back to the job's location
     hq = (texts.get('company_hq') or '').strip()
@@ -552,8 +667,11 @@ def sanitize_generated_texts(texts, company, location, jd_language, requested=No
                 lines[i] = f"{first},"
         elif len(first) <= 40 and len(first.split()) <= 4 and first[-1] not in '.!?:':
             forms = locales.letter_formulas(jd_language)
-            prefix = forms['dear'] if forms else 'Dear'
-            lines[i] = f"{prefix} {first.rstrip(',')},"
+            if forms and forms['dear'] is None:
+                lines[i] = forms['team']
+            else:
+                prefix = forms['dear'] if forms else 'Dear'
+                lines[i] = f"{prefix} {first.rstrip(',')},"
         break
     # The country's usage: the office the letter is addressed to, else the
     # job's location, else the candidate's own country.
@@ -606,7 +724,11 @@ def localise_letter_formulas(body, jd_language, country=None):
         if m:
             name = m.group(1).strip()
             generic = re.search(r'(?i)\b(hiring|team|manager|sir|madam|recruit|whom)', name)
-            lines[i] = forms['team'] if generic else f"{forms['dear']} {name},"
+            lines[i] = forms['team'] if generic or forms['dear'] is None else f"{forms['dear']} {name},"
+        else:
+            # Written in the language already, but maybe too familiar for a
+            # stranger ("Chère Lauraine," - locales.formal_greeting).
+            lines[i] = locales.formal_greeting(first, forms)
         break
     for i in range(len(lines) - 1, max(len(lines) - 5, -1), -1):
         last = lines[i].strip().rstrip(',').strip().lower()
@@ -774,16 +896,101 @@ def convert_to_pdf_libreoffice(docx_path):
               f"LibreOffice cannot see the template's fonts on this machine.")
     return pdf_path
 
+FIT_SCALES = (0.95, 0.9, 0.85, 0.8)
+
+
+def max_cv_pages():
+    """CV_MAX_PAGES in .env: the most pages a CV may run to, whatever the
+    region's norm; None when unset."""
+    try:
+        value = int(os.environ.get('CV_MAX_PAGES', '').strip() or 0)
+    except ValueError:
+        return None
+    return value if value > 0 else None
+
+
+def scale_docx(path, scale, source=None):
+    """Write `source` (default: `path` itself) to `path` with every font
+    size and paragraph spacing - in the document, its styles and their
+    defaults - multiplied by `scale`. Pictures and margins are left alone."""
+    from docx.oxml.ns import qn
+    doc = Document(source or path)
+    roots = [doc.element, doc.styles.element]
+    for root in roots:
+        for tag in ('w:sz', 'w:szCs'):
+            for el in root.iter(qn(tag)):
+                val = el.get(qn('w:val'))
+                if val and val.isdigit():
+                    el.set(qn('w:val'), str(max(2, round(int(val) * scale))))
+        for el in root.iter(qn('w:spacing')):
+            for attr in ('w:before', 'w:after'):
+                val = el.get(qn(attr))
+                if val and val.lstrip('-').isdigit():
+                    el.set(qn(attr), str(round(int(val) * scale)))
+            # An exact or minimum line height is a length: it shrinks too.
+            # "auto" is a multiple of the font size, which already shrank.
+            line, rule = el.get(qn('w:line')), el.get(qn('w:lineRule'))
+            if line and line.isdigit() and rule in ('exact', 'atLeast'):
+                el.set(qn('w:line'), str(round(int(line) * scale)))
+    doc.save(path)
+
+
+def fit_to_pages(docx_path, pages, convert=None, count=None, on_try=None):
+    """Shrink a document that runs over `pages`: text and spacing scaled down
+    in steps (FIT_SCALES) until its PDF fits. Returns (scale used or None,
+    pages). Keeps the smallest try when none fits."""
+    import shutil
+    convert = convert or convert_to_pdf_libreoffice
+    count = count or get_pdf_page_count
+    pdf = os.path.splitext(docx_path)[0] + '.pdf'
+    original = docx_path + '.unscaled'
+    shutil.copyfile(docx_path, original)
+    got = None
+    try:
+        for scale in FIT_SCALES:
+            if on_try:
+                on_try(round(scale * 100))
+            scale_docx(docx_path, scale, source=original)
+            convert(docx_path)
+            got = count(pdf)
+            if got and got <= pages:
+                return scale, got
+        return None, got
+    finally:
+        os.remove(original)
+
+
+def _record_failure(cursor, job_id, failure_status, why):
+    """A generation that failed: the job moves to `failure_status`, or with
+    None stays where it is with a note in its history saying so."""
+    if failure_status is not None:
+        cursor.execute('UPDATE jobs SET status = ? WHERE job_id = ?', (failure_status, job_id))
+    else:
+        cursor.execute("INSERT INTO job_history (job_id, event_type, note, created_at) "
+                       "VALUES (?, 'note_added', ?, ?)",
+                       (job_id, f'The documents could not be written: {why}', datetime.datetime.now()))
+
+
 async def generate_for_job(job_id, custom_instructions=None, final_status='generated',
-                           cv_language=None, cl_language=None):
+                           cv_language=None, cl_language=None, on_progress=None):
     """Write the job's CV and cover letter.
 
     By default both follow the advert's language: the CV is written in English
     and translated when the advert is in another language. `cv_language` /
     `cl_language` ask for a specific one (the dashboard's Regenerate dropdowns;
     "English" there keeps an English CV for a French advert).
+    `on_progress(message)` hears each step as it starts (the dashboard shows
+    them in the job's detail view).
     """
     import db
+
+    def step(message):
+        print(f'  -> {message}')
+        if on_progress:
+            try:
+                on_progress(message)
+            except Exception:
+                pass
     conn = db.get_connection()
     cursor = conn.cursor()
     cursor.execute('''SELECT job_id, title, company, location, description, link, score, reasoning, status,
@@ -793,7 +1000,10 @@ async def generate_for_job(job_id, custom_instructions=None, final_status='gener
     job = cursor.fetchone()
     # A failed regeneration of an approved or applied job leaves it where it was;
     # Failed is for jobs that never got as far as a person's decision.
-    failure_status = final_status if final_status in db.PROTECTED_STATUSES else 'failed'
+    # final_status=None (the dashboard: Approve, Regenerate) never touches the
+    # status: a failure is noted in the job's history instead.
+    failure_status = (None if final_status is None
+                      else final_status if final_status in db.PROTECTED_STATUSES else 'failed')
     if not job:
         print(f"Job {job_id} not found.")
         conn.close()
@@ -804,6 +1014,7 @@ async def generate_for_job(job_id, custom_instructions=None, final_status='gener
     # One logged-out look at the public page, in either mode.
     if not job[13] and str(job_id).isdigit():
         import public_jobs
+        step('Looking up who posted the job on LinkedIn')
         poster = await public_jobs.fetch_poster(job_id)
         if poster:
             print(f"  -> Job poster: {poster}")
@@ -845,6 +1056,11 @@ async def generate_for_job(job_id, custom_instructions=None, final_status='gener
     page_limit = baseline_page_count
     if os.environ.get('CV_PAGE_LIMIT', 'norms').strip().lower() != 'template':
         page_limit = cv_norms.page_target(norms, baseline_page_count)
+    # CV_MAX_PAGES is a hard cap: asked of the model, then enforced by
+    # shrinking the type if the CV still runs over (fit_to_pages).
+    hard_limit = max_cv_pages()
+    if hard_limit:
+        page_limit = min(page_limit, hard_limit)
     norms_text = cv_norms.prompt_block(norms, page_limit if page_limit < baseline_page_count else None)
     profile = load_profile()
     norm_notes = []
@@ -852,23 +1068,24 @@ async def generate_for_job(job_id, custom_instructions=None, final_status='gener
     max_attempts = 2
     for attempt in range(1, max_attempts + 1):
         try:
+            step('Writing the CV and cover letter texts' + (' - second try, shorter' if attempt > 1 else ''))
             texts = generate_tailored_texts(groq_client, gemini_client, job, cv_text, dossier_text,
                                             custom_instructions, cl_language, norms_text)
             if not texts:
                 print(f"AI returned empty result for job {job_id}")
-                cursor.execute('UPDATE jobs SET status = ? WHERE job_id = ?', (failure_status, job_id))
+                _record_failure(cursor, job_id, failure_status, 'no model returned the documents')
                 conn.commit()
                 conn.close()
                 return False
         except Exception as e:
             print(f"Error generating texts for job {job_id}: {e}")
-            cursor.execute('UPDATE jobs SET status = ? WHERE job_id = ?', (failure_status, job_id))
+            _record_failure(cursor, job_id, failure_status, str(e)[:200])
             conn.commit()
             conn.close()
             return False
             
         today = datetime.datetime.now().strftime("%Y%m%d")
-        safe_company = "".join(x for x in company if x.isalnum())
+        safe_company = short_company(company)
         job_dir = os.path.join(OUTPUT_DIR, f"{today}_{safe_company}_{job_id}")
         
         import shutil
@@ -885,18 +1102,20 @@ async def generate_for_job(job_id, custom_instructions=None, final_status='gener
         job_norms = cv_norms.for_job(stored_country, location, texts.get('company_hq'),
                                      hq_country=texts.get('headquarters_country'), language=jd_language) or norms
         cv_term = (job_norms or {}).get('file_term', 'CV')            # "Resume" in North America
-        new_cv_docx = os.path.join(job_dir, f"{today}_{safe_company}_{cv_term}.docx")
-        new_cl_docx = os.path.join(job_dir, f"{today}_{safe_company}_CoverLetter.docx")
-        new_cv_md = os.path.join(job_dir, f"{today}_{safe_company}_{cv_term}.md")
-        new_cl_md = os.path.join(job_dir, f"{today}_{safe_company}_CoverLetter.md")
+        new_cv_docx = os.path.join(job_dir, document_name(cv_term, safe_company, today, '.docx'))
+        new_cl_docx = os.path.join(job_dir, document_name('CoverLetter', safe_company, today, '.docx'))
+        new_cv_md = os.path.join(job_dir, document_name(cv_term, safe_company, today, '.md'))
+        new_cl_md = os.path.join(job_dir, document_name('CoverLetter', safe_company, today, '.md'))
         
         # Adapt DOCX files
+        step('Filling in the CV template')
         adapt_cv(CV_PATH, new_cv_docx, texts)
         norm_notes = apply_cv_norms(new_cv_docx, job_norms, profile)
         cv_language = cv_language or jd_language
         if not is_english(cv_language):
             print(f"Translating the CV into {cv_language}...")
             try:
+                step(f'Translating the CV into {cv_language}')
                 translate_docx(new_cv_docx, cv_language)
             except Exception as e:
                 print(f"CV left in English: {e}")
@@ -908,6 +1127,7 @@ async def generate_for_job(job_id, custom_instructions=None, final_status='gener
         letter_lang = sanitize_generated_texts(texts, company, location, jd_language, cl_language)
         company_hq = texts['company_hq']
         display_company = texts['display_company']
+        step('Laying out the cover letter' + (f' ({letter_lang})' if letter_lang else ''))
         adapt_cl(CL_PATH, new_cl_docx, texts['cover_letter_body'], company, display_company, company_hq, hiring_manager_name, letter_lang)
         for path, lang in ((new_cv_docx, cv_language), (new_cl_docx, letter_lang)):
             apply_spelling(path, spelling_for(lang, location, company_hq))
@@ -921,7 +1141,9 @@ async def generate_for_job(job_id, custom_instructions=None, final_status='gener
         # Convert to PDF
         print(f"Converting DOCX to PDF for {company} (Attempt {attempt})...")
         try:
+            step('Converting the CV to PDF')
             convert_to_pdf_libreoffice(new_cv_docx)
+            step('Converting the cover letter to PDF')
             convert_to_pdf_libreoffice(new_cl_docx)
         except Exception as e:
             print(f"PDF conversion failed: {e}")
@@ -933,8 +1155,22 @@ async def generate_for_job(job_id, custom_instructions=None, final_status='gener
         if new_page_count and new_page_count > page_limit:
             if attempt < max_attempts:
                 print(f"Generated CV is {new_page_count} pages (limit {page_limit}). Retrying...")
-                custom_instructions = (custom_instructions or "") + f"\n\nCRITICAL: The previous generation was too long ({new_page_count} pages). You MUST shorten your bullet point replacements, and remove the least relevant detail with cv_removals if needed, so the CV fits on {page_limit} page{'s' if page_limit > 1 else ''}."
+                step(f'The CV is {new_page_count} pages, over {page_limit}: asking for a shorter version')
+                custom_instructions = (custom_instructions or "") + f"\n\nCRITICAL: The previous generation was too long ({new_page_count} pages). It MUST fit on {page_limit} page{'s' if page_limit > 1 else ''}. " + cv_norms.SHORTEN_ORDER
                 continue
+            elif hard_limit:
+                step(f'The CV is still {new_page_count} pages: shrinking the text to fit {page_limit}')
+                scale, fitted = fit_to_pages(new_cv_docx, page_limit,
+                                             on_try=lambda pct: step(f'Fitting the CV to {page_limit} pages: '
+                                                                     f'text at {pct}%'))
+                if scale:
+                    print(f"Fitted the CV to {fitted} page(s): text at {round(scale * 100)}%.")
+                    norm_notes.append(f'fitted to {page_limit} page{"s" if page_limit > 1 else ""}: '
+                                      f'text and spacing at {round(scale * 100)}%')
+                else:
+                    norm_notes.append(f'the CV is {fitted} pages even with text at '
+                                      f'{round(FIT_SCALES[-1] * 100)}%, over the {page_limit} set in CV_MAX_PAGES')
+                break
             else:
                 print(f"Generated CV is still too long after {max_attempts} attempts. Keeping it.")
                 if page_limit < baseline_page_count:
@@ -943,9 +1179,10 @@ async def generate_for_job(job_id, custom_instructions=None, final_status='gener
         else:
             break
 
-    if job_norms and job_norms.get('dossier'):
-        dossier = os.path.join(job_dir, f"{today}_{safe_company}_Dossier.pdf")
+    if cv_norms.dossier_wanted(job_norms):
+        dossier = os.path.join(job_dir, document_name('Dossier', safe_company, today, '.pdf'))
         try:
+            step('Building the application dossier PDF')
             included = build_dossier(dossier, new_cl_docx.replace('.docx', '.pdf'), new_cv_pdf, profile)
             if included is not None:
                 norm_notes.append('application dossier PDF built (cover letter, CV'
@@ -962,7 +1199,7 @@ async def generate_for_job(job_id, custom_instructions=None, final_status='gener
             
         
     # Save Job Description as PDF using Playwright
-    print(f"Saving JD as PDF for {company}...")
+    step('Saving the advert as PDF')
     pdf_dir = os.path.join(CVS_DIR, 'jobs')
     os.makedirs(pdf_dir, exist_ok=True)
     safe_title = "".join(x for x in title if x.isalnum() or x in " -_")
@@ -983,7 +1220,8 @@ async def generate_for_job(job_id, custom_instructions=None, final_status='gener
     # Update status
     # Generation triggered from the Approve button must leave the job in the
     # Approved column, not bounce it back to To Do.
-    cursor.execute('UPDATE jobs SET status = ? WHERE job_id = ?', (final_status, job_id))
+    if final_status is not None:
+        cursor.execute('UPDATE jobs SET status = ? WHERE job_id = ?', (final_status, job_id))
     conn.commit()
     conn.close()
     print(f"Finished generating assets for {company}.")

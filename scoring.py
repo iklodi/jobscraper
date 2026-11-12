@@ -45,7 +45,9 @@ FACTORS = {
                 '(100 = near home or genuinely open remote; low = a move I would not make)',
     'salary': 'the likely pay against my level and my bars (50 when it cannot be judged)',
     'language': 'whether I meet the language requirements (100 = all met; 0 = a required language I lack)',
-    'employer': "the employer's standing: reputation, stability, a direct employer rather than an agency, "
+    'employer': "the employer's standing - above all its reputation: high for well-known companies, public "
+                'bodies and international organisations; lower for startups and little-known firms; 0 for an '
+                'outright fake job (a contact scraper or a scam). Also: a direct employer rather than an agency, '
                 'a clear and credible advert',
     'growth': 'what the role adds to my career: scope, impact, visibility, learning',
 }

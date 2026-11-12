@@ -18,7 +18,7 @@ def min_pass_score():
 # move it out of one of these - an application you sent is not undone because
 # the model now scores the advert differently.
 PROTECTED_STATUSES = ('approved', 'ready_to_submit', 'applied', 'interviewing',
-                      'account_required', 'easy_apply', 'declined')
+                      'easy_apply', 'declined')
 
 
 def get_job_status(job_id):
@@ -119,6 +119,16 @@ def init_db():
             cursor.execute(f'ALTER TABLE jobs ADD COLUMN {column}')
         except sqlite3.OperationalError:
             pass
+    # The Account Required column is gone: the applier now pauses at a sign-in
+    # wall for the candidate to log in (and otherwise leaves the job where it
+    # was). Jobs parked there go back to Approved, the move recorded.
+    parked = cursor.execute("SELECT job_id FROM jobs WHERE status = 'account_required'").fetchall()
+    for (job_id,) in parked:
+        cursor.execute("UPDATE jobs SET status = 'approved' WHERE job_id = ?", (job_id,))
+        cursor.execute("INSERT INTO job_history (job_id, event_type, old_status, new_status, note, created_at) "
+                       "VALUES (?, 'status_change', 'account_required', 'approved', ?, ?)",
+                       (job_id, 'Account Required removed: back to Approved. Fill Now pauses at the '
+                                'sign-in page for you to log in.', datetime.datetime.now()))
     # Safe mode: alert emails already read, so a run never reads one twice.
     cursor.execute('''
         CREATE TABLE IF NOT EXISTS alert_emails (

@@ -7,7 +7,7 @@ BODY = "Dear Oliver,\n\nJe souhaite postuler au poste.\n\nSincerely,\nJane Doe"
 def test_french_letter_translates_greeting_and_closing():
     out = localise_letter_formulas(BODY, 'French', 'switzerland')
     lines = out.split('\n')
-    assert lines[0] == 'Bonjour Oliver,'
+    assert lines[0] == 'Madame, Monsieur,', 'a stranger is never greeted by first name in French'
     assert 'Meilleures salutations,' in lines
     assert 'Sincerely,' not in out and lines[-1] == 'Jane Doe'
 
@@ -43,14 +43,40 @@ def test_english_letter_untouched():
 
 
 def test_target_language_formulas_kept():
-    body = "Bonjour Oliver,\n\nTexte.\n\nCordialement,\nJane Doe"
+    body = "Madame,\n\nTexte.\n\nCordialement,\nJane Doe"
     assert localise_letter_formulas(body, 'French') == body
+    body = "Sehr geehrte Frau Muster,\n\nText.\n\nFreundliche Grüsse,\nJane Doe"
+    assert localise_letter_formulas(body, 'German', 'switzerland') == body
+
+
+def test_a_stranger_is_not_greeted_familiarly():
+    for greeting, language, expected in (
+            ('Chère Lauraine,', 'French', 'Madame, Monsieur,'),
+            ('Cher Monsieur Muster,', 'French', 'Madame, Monsieur,'),
+            ('Bonjour Lauraine,', 'French', 'Madame, Monsieur,'),
+            ('Monsieur,', 'French', 'Monsieur,'),
+            ('Bonjour Madame Muster', 'French', 'Bonjour Madame Muster,'),
+            ('Liebe Lauraine Muster,', 'German', 'Guten Tag Lauraine Muster,'),
+            ('Lieber Max,', 'German', 'Sehr geehrte Damen und Herren,'),
+            ('Cara Laura,', 'Italian', 'Gentili Signore e Signori,')):
+        body = f"{greeting}\n\nTexte de la lettre.\n\nCordialement,\nJane Doe"
+        assert localise_letter_formulas(body, language).split('\n')[0] == expected, greeting
+    # A letter without a greeting keeps its first paragraph.
+    body = "Fort d'une expérience de vingt ans, je postule.\n\nCordialement,\nJane Doe"
+    assert localise_letter_formulas(body, 'French') == body
+
+
+def test_the_prompt_states_the_rule():
+    import locales
+    assert 'Madame, Monsieur' in locales.greeting_note('French')
+    assert 'Liebe' in locales.greeting_note('German')
+    assert locales.greeting_note('English') == ''
 
 
 def test_sanitize_applies_it():
     texts = {'cover_letter_body': BODY, 'display_company': 'Example AG', 'company_hq': 'Bern, Switzerland'}
     sanitize_generated_texts(texts, 'Example AG', 'Bern', 'French')
-    assert texts['cover_letter_body'].startswith('Bonjour Oliver,')
+    assert texts['cover_letter_body'].startswith('Madame, Monsieur,')
 
 
 ENGLISH_ON_FRENCH_AD = ("Dear Oliver,\n\nI am writing to apply for the role of product manager with your team. "
@@ -74,5 +100,19 @@ def test_french_letter_detected(monkeypatch):
     assert letter_language(body) == 'French'
     texts = {'cover_letter_body': body, 'display_company': 'Example AG', 'company_hq': 'Bern'}
     sanitize_generated_texts(texts, 'Example AG', 'Bern', 'English')
-    assert texts['cover_letter_body'].startswith('Bonjour Oliver,')
+    assert texts['cover_letter_body'].startswith('Madame, Monsieur,')
     assert 'Meilleures salutations,' in texts['cover_letter_body']
+
+
+def test_the_letter_names_the_company_without_its_legal_form():
+    from generator import without_legal_form
+    for name, short in (('Example Group Services AG', 'Example Group Services'), ('Example S.A.', 'Example'),
+                        ('Example GmbH & Co. KG', 'Example'), ('Example Services, Inc.', 'Example Services'),
+                        ('Example Sàrl', 'Example'), ('Banque Example Vaudoise', 'Banque Example Vaudoise'),
+                        ('SA', 'SA')):
+        assert without_legal_form(name) == short, name
+    texts = {'cover_letter_body': 'Madame, Monsieur,\n\nJe postule chez Example AG.\n\nCordialement,\nJane Doe',
+             'display_company': 'Example AG', 'company_hq': 'Bern, Switzerland'}
+    sanitize_generated_texts(texts, 'Example AG', 'Bern', 'French', 'French')
+    assert texts['display_company'] == 'Example', 'the header reads "Example Hiring Team"'
+    assert 'chez Example.' in texts['cover_letter_body'] and 'Example AG' not in texts['cover_letter_body']

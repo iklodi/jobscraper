@@ -22,7 +22,7 @@ Playwright browser using your own logged-in LinkedIn session.
 | **Find** | `scraper.py` walks the searches in `search_criteria.md` on LinkedIn (full mode only) and stores anything new. LinkedIn's job-alert emails, Adzuna's job API, employers' own job feeds and links you collected add more, in either mode. A job seen on two of them is kept once. |
 | **Score** | `evaluate.py` rates each job against your dossier and `rules.md` on ten factors (role fit, seniority, experience, skills, industry, location, salary, language, employer, growth), each 0-100, in one model call, and computes the score from them: a weighted composite from 0 to 10, shown to two decimals (see [How a job is scored](#how-a-job-is-scored)). It also files the job under one of your search tracks. The location rules are applied in code (see [Where you will work](#where-you-will-work)). At or above `MIN_PASS_SCORE` it lands on **To Do**; below, on **Discarded**. Re-scoring never moves a job you approved or applied to. A job whose description could not be read within `SAFE_FETCH_MAX_AGE_DAYS` (14) is discarded unscored. |
 | **Approve** | You press **Approve** on the dashboard. *Only then* are documents written — nothing is generated for a job you will never send. |
-| **Apply** | **Apply Now** fills the employer's form and submits it; **Fill Now** does the same but stops at the submit button, leaving the form open in the browser for you (the card stays in Approved, tagged "Form filled"). Every step is screenshotted. LinkedIn **Easy Apply** is never automated — those jobs get a direct link for you to apply by hand. |
+| **Apply** | **Apply Now** fills the employer's form and submits it; **Fill Now** does the same but stops at the submit button, leaving the form open in the browser for you (the card stays in Approved, tagged "Form filled"). Clicks are queued: a job clicked while another is being filled is picked up next, in a new tab of the same browser. At an employer's sign-in or registration page the job pauses with that page open: log in there, then press **Continue** on the card, and the filling carries on from where you are. Every step is screenshotted. LinkedIn **Easy Apply** is never automated — those jobs get a direct link for you to apply by hand. |
 | **Hear back** | A decline moves the job to **Declined** with the reason: from LinkedIn's status emails, from the decline emails you file under a mail label, or by hand. |
 
 The nightly run stops after scoring. Pass `--gen` to `main.py` if you want it to
@@ -117,8 +117,9 @@ but does not cap it. In `.env`:
 - **CV norms** follow the job's region too (`cv_norms.py`): no photo, date of
   birth or similar in the US, UK, Ireland, Australia and New Zealand, a résumé
   rather than a CV in North America, the region's page length, nationality for
-  the Gulf, and for Germany, Austria and Switzerland one dossier PDF of
-  letter, CV and certificates (`dossier:` in profile.yaml). The job's history
+  the Gulf, and - with `BUILD_DOSSIER=1` - for Germany, Austria and
+  Switzerland one dossier PDF of letter, CV and certificates (`dossier:` in
+  profile.yaml). The job's history
   says what was applied.
 - What else depends on a country - letter greetings, closings, date and
   spelling, phone formats, the languages offered first - follows the job's
@@ -167,7 +168,9 @@ work on them in both modes, with nothing to paste. It never touches LinkedIn.
 ## Links you collected
 
 Adverts you found yourself - a list of links, or a saved page of them - can be
-added from the dashboard's **+** (read and scored at once), or queued:
+added from the dashboard's **+** (read and scored at once; a link may also be
+a PDF advert, and the **+** dialog also takes an uploaded PDF or the advert's
+pasted text), or queued:
 `python link_queue.py add links.txt`. Queued ones wait in Pending Eval with
 only their link, and each night up to `LINK_FETCH_MAX_PER_RUN` are read in a
 fresh browser, 5-10 seconds apart, and scored like any other job. An advert

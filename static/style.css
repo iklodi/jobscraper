@@ -858,3 +858,18 @@ h1 {
 .column-filters { padding: 0 1rem; }
 .column-filters .sort-select { max-width: 5.9rem; }
 .column-filters input.column-filter { min-width: 3.5rem; }
+.btn-clear-filters[hidden] { display: none; }
+
+/* A job paused at a login wall: the tag is the Continue button. */
+.meta-login { cursor: pointer; border: 1px solid #fbbf24; color: #fde68a; background: rgba(251, 191, 36, 0.12); font: inherit; }
+.meta-login:hover { background: rgba(251, 191, 36, 0.25); }
+
+/* Regenerate's progress in the detail view. */
+.writing-steps { list-style: none; margin: 0.6rem 0 0; padding: 0; font-size: 0.85rem; }
+.writing-steps li { padding: 0.15rem 0; }
+.writing-steps .step-done { color: #94a3b8; }
+.writing-steps .step-current { color: #e2e8f0; font-weight: 600; }
+.writing-steps .step-time { color: #64748b; font-weight: normal; margin-left: 0.3rem; font-variant-numeric: tabular-nums; }
+
+.add-job-pdf { margin: 0.4rem 0 1rem; font-size: 0.9rem; color: #cbd5e1; }
+.add-job-urls.add-job-text { white-space: pre-wrap; overflow-x: hidden; word-break: break-word; }

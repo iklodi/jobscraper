@@ -15,7 +15,6 @@ profile, and a LinkedIn link is first reduced to its bare public posting
 import argparse
 import asyncio
 import hashlib
-import json
 import os
 import re
 import sys
@@ -26,9 +25,9 @@ from playwright.async_api import async_playwright
 load_dotenv()
 
 import db
-from generator import generate_for_job, get_gemini_client, get_groq_client
-from evaluate import GEMINI_MODELS, evaluate_single_job   # the cascade, so one retired model does not break this
-from google.genai import types
+from generator import generate_for_job
+from evaluate import evaluate_single_job
+import llm
 import mode
 import public_jobs
 
@@ -148,6 +147,46 @@ def existing_job(url):
     return dict(zip(('job_id', 'title', 'company', 'status'), row)) if row else None
 
 
+PDF_TIMEOUT = 60
+PDF_MAX_BYTES = 20 * 1024 * 1024
+
+
+def pdf_text(data):
+    """The text of a PDF (bytes), page by page."""
+    import io
+    import PyPDF2
+    reader = PyPDF2.PdfReader(io.BytesIO(data))
+    return '\n'.join((page.extract_text() or '') for page in reader.pages).strip()
+
+
+def is_pdf_link(url):
+    """A link that serves a PDF: by its path, else by what the server says it is."""
+    import urllib.parse
+    if urllib.parse.urlparse(url).path.lower().endswith('.pdf'):
+        return True
+    import requests
+    try:
+        head = requests.head(url, allow_redirects=True, timeout=15)
+        return 'application/pdf' in (head.headers.get('content-type') or '').lower()
+    except Exception:
+        return False
+
+
+def read_pdf_link(url):
+    """An advert published as a PDF: downloaded over plain HTTP and its text
+    read - a browser only offers to save it ("Download is starting")."""
+    import requests
+    import urllib.parse
+    res = requests.get(url, timeout=PDF_TIMEOUT, stream=True)
+    res.raise_for_status()
+    data = res.raw.read(PDF_MAX_BYTES + 1, decode_content=True)
+    if len(data) > PDF_MAX_BYTES:
+        raise ValueError('the PDF is over 20 MB')
+    name = os.path.basename(urllib.parse.urlparse(res.url).path)
+    return {'description': pdf_text(data), 'title': os.path.splitext(name)[0].replace('-', ' '),
+            'final_url': res.url, 'status': res.status_code, 'page_text': '', 'pdf': data}
+
+
 async def _read_page(page, url):
     """Load a job page and pull the advert out of it."""
     response = await page.goto(url, timeout=60000)
@@ -168,6 +207,8 @@ async def _read_page(page, url):
 
 
 async def fetch_job_page(url, headed=False):
+    if 'linkedin.com' not in url and is_pdf_link(url):
+        return read_pdf_link(url)
     async with async_playwright() as p:
         if mode.safe_mode():
             # A throwaway browser: no profile, no cookies, nothing tied to the
@@ -200,38 +241,20 @@ async def fetch_job_page(url, headed=False):
             await browser.close()
 
 
+META_SCHEMA = {
+    'type': 'object',
+    'properties': {key: {'type': ['string', 'null']} for key in
+                   ('title', 'company', 'location', 'jd_language', 'hiring_manager_name')},
+    'required': ['title', 'company', 'location', 'jd_language', 'hiring_manager_name'],
+}
+
+
 def extract_metadata(text, fallback_title):
-    """Ask the model for the advert's title/company/location/language."""
-    gemini = get_gemini_client()
-    prompt = META_PROMPT.format(text=text[:12000])
-    if gemini:
-        for model_name in GEMINI_MODELS:
-            try:
-                response = gemini.models.generate_content(
-                    model=model_name, contents=prompt,
-                    config=types.GenerateContentConfig(response_mime_type='application/json'),
-                )
-                body = response.text.strip()
-                start, end = body.find('{'), body.rfind('}')
-                if start != -1 and end != -1:
-                    body = body[start:end + 1]
-                return json.loads(body)
-            except Exception as e:
-                print(f'  -> {model_name}: {e}')
-                continue
-
-    groq = get_groq_client()
-    if groq:
-        try:
-            response = groq.chat.completions.create(
-                model='openai/gpt-oss-120b',
-                messages=[{'role': 'user', 'content': prompt}],
-                response_format={'type': 'json_object'},
-            )
-            return json.loads(response.choices[0].message.content)
-        except Exception as e:
-            print(f'  -> Groq: {e}')
-
+    """Ask the model for the advert's title/company/location/language - the
+    configured providers, in LLM_PROVIDERS order (llm.py)."""
+    meta = llm.chat_json(META_PROMPT.format(text=text[:12000]), META_SCHEMA, task='scoring')
+    if meta:
+        return meta
     print('Could not read the advert automatically; falling back to the page title.')
     return {'title': fallback_title, 'company': 'Unknown', 'location': '',
             'jd_language': None, 'hiring_manager_name': None}
@@ -296,6 +319,38 @@ async def run_for_url(url, instructions=None, headed=False, on_progress=None,
             hint = 'The page may need JavaScript, a login, or be region-blocked.'
         return {'ok': False, 'error': f'Could not read the advert at {url}. {hint}'}
 
+    return await score_advert(description, page, url, instructions, step, generate)
+
+
+def keep_advert_pdf(job_id, data):
+    """Keep an advert that came as a PDF with the job's adverts (CVS_DIR/jobs)."""
+    folder = os.path.join(os.environ.get('CVS_DIR', 'cvs'), 'jobs')
+    os.makedirs(folder, exist_ok=True)
+    path = os.path.join(folder, f'{job_id}_advert.pdf')
+    with open(path, 'wb') as f:
+        f.write(data)
+    return path
+
+
+async def run_for_text(text, instructions=None, on_progress=None, source='text', pdf=None, url=None,
+                       generate=False):
+    """An advert given as its text - pasted, or read from an uploaded PDF -
+    scored onto To Do like a link. Its id comes from the text, so the same
+    advert pasted twice is one job."""
+    def step(message):
+        print(message, flush=True)
+        if on_progress:
+            on_progress(message)
+    text = (text or '').strip()
+    if len(text) < 200:
+        return {'ok': False, 'error': 'That is too short to be a job advert: paste the whole text.'}
+    page = {'title': '', 'final_url': url or '', 'pdf': pdf, 'source': source}
+    return await score_advert(text, page, url or '', instructions, step, generate)
+
+
+async def score_advert(description, page, url, instructions, step, generate=False):
+    """The advert's text, read: identify the role, record the job, score it and
+    put it on To Do. `page` carries what the reader found besides the text."""
     step(f'Read {len(description)} characters. Identifying the role ...')
     meta = extract_metadata(description, page.get('title', ''))
 
@@ -322,9 +377,20 @@ async def run_for_url(url, instructions=None, headed=False, on_progress=None,
             if not meta.get('title'):
                 meta['title'] = m.group('title').strip()
 
-    final_url = canonical_url(page.get('final_url') or url)
-    job_id = job_id_for(final_url)
-    record_job(job_id, meta, description, final_url)
+    final_url = canonical_url(page.get('final_url') or url) if (page.get('final_url') or url) else ''
+    if final_url:
+        job_id = job_id_for(final_url)
+    else:
+        # Pasted or uploaded: no link, so the text itself names the job.
+        job_id = 'text-' + hashlib.sha1(' '.join(description.split()).encode()).hexdigest()[:12]
+    record_job(job_id, meta, description, final_url or None)
+    if page.get('source') and not final_url:
+        conn = db.get_connection()
+        conn.execute("UPDATE jobs SET source = ? WHERE job_id = ?", (page['source'], job_id))
+        conn.commit()
+        conn.close()
+    if page.get('pdf'):
+        keep_advert_pdf(job_id, page['pdf'])
     if page.get('apply_type'):
         conn = db.get_connection()
         conn.execute('UPDATE jobs SET apply_type = ? WHERE job_id = ?', (page['apply_type'], job_id))

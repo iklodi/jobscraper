@@ -564,7 +564,7 @@ TRACK_SCHEMA = {
 }
 # Columns a person works from; Rejected and Pending Eval are left out unless asked.
 ACTIVE_STATUSES = ('to_apply', 'generated', 'approved', 'ready_to_submit', 'easy_apply',
-                   'applied', 'interviewing', 'declined', 'failed', 'account_required')
+                   'applied', 'interviewing', 'declined', 'failed')
 
 
 def classify_tracks(statuses=ACTIVE_STATUSES, ask=None):

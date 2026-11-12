@@ -93,7 +93,7 @@ def duplicate_of(title, company, exclude=None):
 
 # Which copy of a duplicated advert to keep: the one furthest along.
 KEEP_ORDER = ('offer', 'interviewing', 'declined', 'applied', 'ready_to_submit', 'easy_apply', 'approved',
-              'account_required', 'generated', 'to_apply', 'failed', 'new', 'scored', 'rejected')
+              'generated', 'to_apply', 'failed', 'new', 'scored', 'rejected')
 APPLIED = {'applied', 'interviewing', 'offer', 'declined'}
 SWEEPABLE = {'new', 'to_apply', 'generated'}
 
@@ -123,7 +123,7 @@ def sweep(dry_run=False):
         kept, kept_status = copies[0][0], copies[0][1]
         for job_id, status, _ in copies[1:]:
             if status in SWEEPABLE or (status in db.PROTECTED_STATUSES and status not in APPLIED
-                                       and status != 'account_required' and kept_status in APPLIED):
+                                       and kept_status in APPLIED):
                 moved.append((job_id, kept, status))
     if not dry_run:
         import datetime

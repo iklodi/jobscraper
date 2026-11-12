@@ -84,7 +84,7 @@
             <div class="kanban-column" id="col-backlog" data-status="to_apply">
                 <div class="column-header">
                     <h2>To Do (Backlog)</h2>
-                    <button class="btn-clear-filters" onclick="clearColumnFilters(this)"
+                    <button class="btn-clear-filters" hidden onclick="clearColumnFilters(this)"
                             title="Clear this column's text and score filters">Clear filters</button>
                 </div>
                 <div class="column-filters">
@@ -105,14 +105,9 @@
             <div class="kanban-column" id="col-failed" data-status="failed">
                 <div class="column-header">
                     <h2>Failed</h2>
-                    <button class="btn-clear-filters" onclick="clearColumnFilters(this)"
+                    <button class="btn-clear-filters" hidden onclick="clearColumnFilters(this)"
                             title="Clear this column's text filter">Clear filters</button>
                 </div>
-                <input type="text" class="column-filter" placeholder="Filter..." onkeyup="filterColumn(this)">
-                <div class="kanban-cards"></div>
-            </div>
-            <div class="kanban-column" id="col-account-required" data-status="account_required">
-                <h2>Account Required</h2>
                 <input type="text" class="column-filter" placeholder="Filter..." onkeyup="filterColumn(this)">
                 <div class="kanban-cards"></div>
             </div>
@@ -191,22 +186,29 @@
     <div id="add-job-modal" class="modal">
         <div class="modal-content glass-panel" style="max-width: 560px;">
             <span class="close-btn" onclick="closeAddJob()">&times;</span>
-            <h2 style="margin-bottom: 0.4rem;">Add jobs by link</h2>
-            <h3 style="margin-bottom: 1.4rem;">Paste a LinkedIn posting or any employer job page.
-                One link is read and scored, then lands on the To Do board whatever it scores.
-                Several links are read and scored one after another, and filed on To Do or
-                Discarded by their score. Approve a job to write the CV and cover letter.</h3>
+            <h2 style="margin-bottom: 0.4rem;">Add jobs</h2>
+            <h3 style="margin-bottom: 1.4rem;">Paste a link (a LinkedIn posting, an employer's job page or a
+                PDF advert), upload the advert as a PDF, or paste its text. One advert is read and scored,
+                then lands on the To Do board whatever it scores. Several links are read and scored one
+                after another, and filed on To Do or Discarded by their score. Approve a job to write the
+                CV and cover letter.</h3>
 
             <div class="detail-section" style="border-bottom: none; padding-bottom: 0;">
                 <h4>Job URLs <span style="text-transform: none; opacity: 0.6;">(one per line)</span></h4>
                 <textarea id="add-job-url" class="add-job-urls" rows="4" autocomplete="off" spellcheck="false"
                           placeholder="https://www.linkedin.com/jobs/view/...&#10;https://jobs.example.com/..."></textarea>
                 <div class="add-job-file">
-                    <label class="btn" for="add-job-file">Upload a text file</label>
-                    <input type="file" id="add-job-file" accept=".txt,.csv,.md,.html,.htm,text/plain,text/html"
+                    <label class="btn" for="add-job-file" title="A PDF is read as the advert itself; a text or HTML file as a list of links">Upload a file</label>
+                    <input type="file" id="add-job-file"
+                           accept=".pdf,application/pdf,.txt,.csv,.md,.html,.htm,text/plain,text/html"
                            onchange="loadAddJobFile(this)" hidden>
                     <span id="add-job-count"></span>
                 </div>
+                <div id="add-job-pdf" class="add-job-pdf" style="display: none;"></div>
+
+                <h4>Or paste the advert's text <span style="text-transform: none; opacity: 0.6;">(optional)</span></h4>
+                <textarea id="add-job-text" class="add-job-urls add-job-text" rows="5"
+                          placeholder="The whole job description: title, company, location, tasks, profile..."></textarea>
 
                 <h4>Extra instructions <span style="text-transform: none; opacity: 0.6;">(optional)</span></h4>
                 <textarea id="add-job-instructions" placeholder="e.g. the company is Microsoft, or emphasise the cloud work"

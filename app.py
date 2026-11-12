@@ -87,9 +87,16 @@ def get_jobs():
     ''', (f'-{REJECTED_BOARD_DAYS} days',)).fetchall()
     
     job_list = []
+    queued = queued_for_apply()
+    applying = applying_now()
+    paused = waiting_login()
     for job in jobs:
         j_dict = dict(job)
         j_dict['files'] = get_files_for_job(j_dict['job_id'])
+        j_dict['writing_assets'] = j_dict['job_id'] in WRITING
+        j_dict['apply_queued'] = j_dict['job_id'] in queued
+        j_dict['applying'] = j_dict['job_id'] in applying
+        j_dict['waiting_login'] = j_dict['job_id'] in paused
         
         # Fetch history for this job
         hist_rows = conn.execute('SELECT event_type, old_status, new_status, note, created_at FROM job_history WHERE job_id = ? ORDER BY created_at DESC', (j_dict['job_id'],)).fetchall()
@@ -102,16 +109,56 @@ def get_jobs():
 
 # Where a bulk action on the board may move jobs: the columns a person
 # decides on. The transient statuses belong to a background run.
-BULK_STATUSES = ('to_apply', 'approved', 'failed', 'account_required', 'applied',
+BULK_STATUSES = ('to_apply', 'approved', 'failed', 'applied',
                  'interviewing', 'declined', 'rejected')
 BUSY_STATUSES = ('generating', 'evaluating', 'applying')
+
+
+def applying_now():
+    """The jobs the applier is filling right now (applier.APPLYING): they
+    keep their status, so this is how the board knows."""
+    module = sys.modules.get('applier')
+    return set(getattr(module, 'APPLYING', ()) or ())
+
+
+def waiting_login():
+    """Jobs paused at an employer's sign-in wall (applier.WAITING_LOGIN),
+    their tab open for the candidate to log in."""
+    module = sys.modules.get('applier')
+    return set(getattr(module, 'WAITING_LOGIN', {}) or {})
+
+
+def busy_job(job_id, status):
+    """A background run holds the job: being scored, written or applied to."""
+    return status in BUSY_STATUSES or job_id in WRITING or job_id in applying_now()
+
+# Jobs whose documents are being written right now. Writing them never
+# changes a job's status - it stays in its column, and the board tags the
+# card "Writing documents" while its id is in here (`writing_assets`).
+WRITING = set()
+_writing_lock = threading.Lock()
+# The steps of each job's latest generation, as [(seconds since epoch, message)]:
+# the detail view lists them while the documents are written.
+WRITING_STEPS = {}
+
+
+def writing_step(job_id, message):
+    import time
+    with _writing_lock:
+        WRITING_STEPS.setdefault(job_id, []).append((time.time(), message))
+
+
+def mark_writing(job_ids, on=True):
+    with _writing_lock:
+        (WRITING.update if on else WRITING.difference_update)(job_ids)
+
 
 def bg_bulk_generate(job_ids):
     """Write the documents for jobs approved together, one after another -
     a thread each would run every generation at once."""
     for job_id in job_ids:
         try:
-            bg_generate(job_id, None, final_status='approved')
+            bg_generate(job_id, None)
         except Exception as e:
             print(f"Generation failed for {job_id}: {e}")
 
@@ -143,7 +190,7 @@ def bulk_action():
     marks = ','.join('?' * len(job_ids))
     rows = conn.execute(f'SELECT job_id, status FROM jobs WHERE job_id IN ({marks})',
                         job_ids).fetchall()
-    ready = [(r['job_id'], r['status']) for r in rows if r['status'] not in BUSY_STATUSES]
+    ready = [(r['job_id'], r['status']) for r in rows if not busy_job(r['job_id'], r['status'])]
     skipped = len(job_ids) - len(ready)
 
     if action == 'reevaluate':
@@ -179,6 +226,7 @@ def bulk_action():
     conn.commit()
     conn.close()
     if to_generate:
+        mark_writing(to_generate)
         threading.Thread(target=bg_bulk_generate, args=(to_generate,)).start()
     return jsonify({'status': 'ok', 'moved': moved, 'skipped': skipped,
                     'generating': to_generate})
@@ -225,8 +273,8 @@ def update_status(job_id):
     generating = False
     if new_status == 'approved' and old_status != 'approved' and not get_files_for_job(job_id):
         import threading
-        threading.Thread(target=bg_generate,
-                         args=(job_id, None), kwargs={'final_status': 'approved'}).start()
+        mark_writing([job_id])
+        threading.Thread(target=bg_generate, args=(job_id, None)).start()
         generating = True
 
     return jsonify({'success': True, 'status': new_status, 'generating': generating})
@@ -253,15 +301,37 @@ def get_job(job_id):
         
     j_dict = dict(job)
     j_dict['files'] = get_files_for_job(job_id)
+    j_dict['writing_assets'] = job_id in WRITING
+    import time
+    with _writing_lock:
+        j_dict['writing_steps'] = list(WRITING_STEPS.get(job_id, [])) if job_id in WRITING else []
+    j_dict['server_time'] = time.time()
+    j_dict['applying'] = job_id in applying_now()
+    j_dict['waiting_login'] = job_id in waiting_login()
     return jsonify(j_dict)
 
-def bg_generate(job_id, instructions, final_status='generated', cv_language=None, cl_language=None):
+def bg_generate(job_id, instructions, cv_language=None, cl_language=None):
+    """Write a job's documents, leaving its status alone (final_status=None):
+    approving and regenerating must not move the card."""
     import asyncio
     import importlib
     import generator
-    importlib.reload(generator)          # same reason as run_applier_bg
-    asyncio.run(generator.generate_for_job(job_id, instructions, final_status=final_status,
-                                           cv_language=cv_language, cl_language=cl_language))
+    mark_writing([job_id])
+    with _writing_lock:
+        WRITING_STEPS[job_id] = []
+    try:
+        # The tables the generator writes by change too (letter formulas,
+        # CV norms): reload them first, or an edit waits for a restart.
+        import locales
+        import cv_norms
+        importlib.reload(locales)
+        importlib.reload(cv_norms)
+        importlib.reload(generator)          # same reason as run_applier_bg
+        asyncio.run(generator.generate_for_job(job_id, instructions, final_status=None,
+                                               cv_language=cv_language, cl_language=cl_language,
+                                               on_progress=lambda message: writing_step(job_id, message)))
+    finally:
+        mark_writing([job_id], on=False)
 
 
 def language_choice(value):
@@ -273,25 +343,18 @@ def language_choice(value):
 
 @app.route('/api/jobs/<job_id>/regenerate', methods=['POST'])
 def regenerate_job(job_id):
-    conn = get_db_connection()
-    row = conn.execute('SELECT status FROM jobs WHERE job_id = ?', (job_id,)).fetchone()
-    # Regenerating hands a job back to where a person put it - Approved,
-    # Applied, Interviewing... - rather than dropping it into To Do.
-    final_status = (row['status'] if row and row['status'] in db.PROTECTED_STATUSES
-                    else 'generated')
-    conn.execute('UPDATE jobs SET status = "generating" WHERE job_id = ?', (job_id,))
-    conn.commit()
-    conn.close()
-
+    """Write the job's documents again. Its status does not change: the card
+    stays where it is, tagged while the documents are written."""
+    if job_id in WRITING:
+        return jsonify({'success': False, 'error': 'Its documents are already being written.'}), 409
     data = request.json or {}
     instructions = data.get('instructions')
-    import threading
+    mark_writing([job_id])
     t = threading.Thread(target=bg_generate, args=(job_id, instructions),
-                         kwargs={'final_status': final_status,
-                                 'cv_language': language_choice(data.get('cv_language')),
+                         kwargs={'cv_language': language_choice(data.get('cv_language')),
                                  'cl_language': language_choice(data.get('cl_language'))})
     t.start()
-    return jsonify({'success': True})
+    return jsonify({'success': True, 'writing_assets': True})
 
 def bg_reevaluate(job_id, instructions, prior_status=None):
     import importlib
@@ -361,6 +424,7 @@ def scrape_status():
                  (apply_thread is not None and apply_thread.is_alive())
     status_data = progress_tracker.get_status()
     status_data['is_running'] = is_running
+    status_data['apply_queued'] = len(queued_for_apply())
     # The outcome of the last finished run, handed over once so the dashboard
     # can say what happened instead of just dropping the Stop button.
     if not is_running:
@@ -368,27 +432,55 @@ def scrape_status():
     return jsonify(status_data)
 
 apply_thread = None
+# Fill Now / Apply Now queue: (job_id, submit, batch) in the order clicked.
+# One applier run works through it - a job queued while it runs is picked up
+# when the current one is done, even while filled forms wait for review.
+APPLY_QUEUE = []
+apply_active = False
+_apply_lock = threading.Lock()
 
-def run_applier_bg(limit, job_ids, auto_submit=False):
-    global apply_thread
+
+def apply_queue_take(final=False, discard=False):
+    """The applier's side of the queue: everything queued since it last asked.
+    With final=True and nothing queued the run is ending, so the next click
+    starts a new one; discard=True empties the queue (Stop, an error)."""
+    global apply_active
+    with _apply_lock:
+        items = [] if discard else list(APPLY_QUEUE)
+        APPLY_QUEUE.clear()
+        if final and not items:
+            apply_active = False
+        return items
+
+
+def queued_for_apply():
+    with _apply_lock:
+        return {item[0] for item in APPLY_QUEUE}
+
+
+def run_applier_bg(previous=None):
     import asyncio
     import importlib
     import applier
+    # A run that has just said it is ending may still be closing its browser
+    # and releasing the profile: wait for it.
+    if previous is not None and previous.is_alive():
+        previous.join()
     # The dashboard is long-lived, so an edit to applier.py after it started
     # would otherwise never take effect - a run would quietly use the code the
-    # process imported hours ago. Reloading here is safe: apply_thread already
-    # prevents two runs at once.
+    # process imported hours ago. Reloading here is safe: one run at a time.
     importlib.reload(applier)
-    run_applications = applier.run_applications
     try:
-        asyncio.run(run_applications(limit=limit, job_ids=job_ids, auto_submit=auto_submit))
+        asyncio.run(applier.run_applications(queue=apply_queue_take))
     except Exception as e:
         print(f"Applier error: {e}")
+        # The queue is let go here, not in a `finally`: by the time a run
+        # that ended normally gets there, a click may already have queued
+        # (and started) the next one.
+        apply_queue_take(final=True, discard=True)
         progress_tracker.set_result({'ok': False, 'headline': f'The application run failed: {e}',
                                      'single': False, 'jobs': []})
-    finally:
         progress_tracker.clear_status()
-        apply_thread = None
 
 @app.route('/api/locale', methods=['GET'])
 def get_locale():
@@ -446,17 +538,11 @@ def apply_policy():
 
 @app.route('/api/apply', methods=['POST'])
 def trigger_apply():
-    global apply_thread
-    if apply_thread and apply_thread.is_alive():
-        return jsonify({'status': 'already_running'})
-
+    """Fill Now / Apply Now: queue the jobs and make sure the applier runs.
+    A run already going picks them up after its current job."""
+    global apply_thread, apply_active
     data = request.json or {}
-    # No limit by default: a partial batch fills forms it then closes, and a
-    # closed form is lost, so the job looks done while the work is gone.
-    limit = data.get('limit')
-    limit = int(limit) if limit else None
     job_ids = data.get('job_ids')
-
     # Apply Now omits `submit` or sends true; Fill Now sends false. When it is
     # on, the pre-submit gate in applier.py still refuses anything incomplete.
     auto_submit = bool(data.get('submit', True))
@@ -465,9 +551,42 @@ def trigger_apply():
         return jsonify({'status': 'blocked',
                         'error': f'policies.{applier.SUBMIT_POLICY_KEY} is true in profile.yaml '
                                  '- use Fill Now, or set it to false to submit.'}), 409
-    apply_thread = threading.Thread(target=run_applier_bg, args=(limit, job_ids, auto_submit))
-    apply_thread.start()
-    return jsonify({'status': 'started'})
+    batch = not job_ids
+    if batch:
+        # Every approved job, best first. No limit: a partial batch fills
+        # forms it then closes, and a closed form is lost.
+        conn = get_db_connection()
+        job_ids = [r['job_id'] for r in conn.execute(
+            "SELECT job_id FROM jobs WHERE status = 'approved' ORDER BY score DESC")]
+        conn.close()
+    with _apply_lock:
+        waiting = {item[0] for item in APPLY_QUEUE}
+        busy = {j for j in job_ids if busy_job(j, db.get_job_status(j)) and j not in WRITING}
+        added = [j for j in job_ids if j not in waiting and j not in busy]
+        APPLY_QUEUE.extend((j, auto_submit, batch) for j in added)
+        ahead = len(APPLY_QUEUE) - len(added)
+        start = not apply_active and bool(APPLY_QUEUE)
+        if start:
+            apply_active = True
+    if start:
+        previous = apply_thread
+        apply_thread = threading.Thread(target=run_applier_bg, args=(previous,))
+        apply_thread.start()
+    return jsonify({'status': 'started' if start else 'queued' if added else 'already_queued',
+                    'queued': len(added), 'ahead': ahead})
+
+@app.route('/api/jobs/<job_id>/continue', methods=['POST'])
+def continue_apply(job_id):
+    """The candidate has logged in on a job the applier paused at a sign-in
+    wall: hand it back to the running applier, which carries on in that tab."""
+    with _apply_lock:
+        if job_id not in waiting_login() or not apply_active:
+            return jsonify({'status': 'error', 'error': 'That job is not waiting for a login '
+                            '(the run may have ended) - press Fill Now to start it again.'}), 409
+        if not any(item[0] == job_id for item in APPLY_QUEUE):
+            APPLY_QUEUE.append((job_id, None, False, True))
+    return jsonify({'status': 'continuing'})
+
 
 add_url_thread = None
 add_url_result = None
@@ -505,7 +624,7 @@ def add_job_from_url():
     # A link for a job already on file is only re-read when the person says so.
     import generate_from_url
     known = generate_from_url.existing_job(url)
-    if known and known['status'] in ('generating', 'evaluating', 'applying'):
+    if known and busy_job(known['job_id'], known['status']):
         return jsonify({'status': 'error', 'error': 'That job is busy (being written, scored or '
                         'applied to) - try again when it has finished.'}), 409
     if known and not data.get('confirm'):
@@ -517,6 +636,69 @@ def add_job_from_url():
         target=run_add_url_bg, args=(url, (data.get('instructions') or '').strip() or None))
     add_url_thread.start()
     return jsonify({'status': 'started'})
+
+def run_add_text_bg(text, instructions, source, pdf=None):
+    """An advert given as text (pasted, or read from an uploaded PDF), scored
+    onto To Do like a single link, for the + button."""
+    global add_url_thread, add_url_result
+    import asyncio
+    import importlib
+    import generate_from_url
+    importlib.reload(generate_from_url)
+    try:
+        add_url_result = asyncio.run(generate_from_url.run_for_text(
+            text, instructions, on_progress=lambda msg: progress_tracker.set_status(msg, 0, 0),
+            source=source, pdf=pdf))
+    except Exception as e:
+        add_url_result = {'ok': False, 'error': f'{type(e).__name__}: {e}'}
+    finally:
+        add_url_thread = None
+        progress_tracker.clear_status()
+
+
+def start_add_text(text, instructions, source, pdf=None):
+    global add_url_thread, add_url_result
+    if add_url_thread and add_url_thread.is_alive():
+        return jsonify({'status': 'already_running'})
+    if len((text or '').strip()) < 200:
+        what = 'The PDF has hardly any text (a scanned image?)' if source == 'pdf' \
+            else 'That is too short to be a job advert'
+        return jsonify({'status': 'error', 'error': f'{what} - paste the whole advert text.'}), 400
+    add_url_result = None
+    add_url_thread = threading.Thread(target=run_add_text_bg,
+                                      args=(text, (instructions or '').strip() or None, source, pdf))
+    add_url_thread.start()
+    return jsonify({'status': 'started'})
+
+
+@app.route('/api/jobs/from-text', methods=['POST'])
+def add_job_from_text():
+    """The + button: an advert pasted as text."""
+    data = request.json or {}
+    return start_add_text(data.get('text') or '', data.get('instructions'), 'text')
+
+
+MAX_PDF_BYTES = 20 * 1024 * 1024
+
+
+@app.route('/api/jobs/from-pdf', methods=['POST'])
+def add_job_from_pdf():
+    """The + button: an advert uploaded as a PDF."""
+    upload = request.files.get('file')
+    if not upload:
+        return jsonify({'status': 'error', 'error': 'No file received.'}), 400
+    data = upload.read(MAX_PDF_BYTES + 1)
+    if len(data) > MAX_PDF_BYTES:
+        return jsonify({'status': 'error', 'error': 'The PDF is over 20 MB.'}), 400
+    if not data.startswith(b'%PDF'):
+        return jsonify({'status': 'error', 'error': 'That file is not a PDF.'}), 400
+    import generate_from_url
+    try:
+        text = generate_from_url.pdf_text(data)
+    except Exception as e:
+        return jsonify({'status': 'error', 'error': f'The PDF could not be read: {e}'}), 400
+    return start_add_text(text, request.form.get('instructions'), 'pdf', pdf=data)
+
 
 def run_add_urls_bg(urls, instructions):
     """Queue several links, read them now and score them, for the + button."""

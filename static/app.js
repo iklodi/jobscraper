@@ -261,7 +261,6 @@ function renderBoard() {
         'new': document.querySelector('#col-new .kanban-cards'),
         'to_apply': document.querySelector('#col-backlog .kanban-cards'),
         'failed': document.querySelector('#col-failed .kanban-cards'),
-        'account_required': document.querySelector('#col-account-required .kanban-cards'),
         'approved': document.querySelector('#col-approved .kanban-cards'),
         'applied': document.querySelector('#col-applied .kanban-cards'),
         'interviewing': document.querySelector('#col-interviewing .kanban-cards'),
@@ -276,7 +275,7 @@ function renderBoard() {
 
     // Group jobs by status
     const groupedJobs = {
-        'new': [], 'to_apply': [], 'failed': [], 'account_required': [], 'approved': [], 'applied': [], 'interviewing': [], 'declined': [], 'rejected': []
+        'new': [], 'to_apply': [], 'failed': [], 'approved': [], 'applied': [], 'interviewing': [], 'declined': [], 'rejected': []
     };
 
     allJobs.forEach(job => {
@@ -291,7 +290,10 @@ function renderBoard() {
         // A filled form (open in Chrome, waiting to be sent) and an Easy Apply
         // job are still approved work waiting on the candidate: they stay in
         // Approved, with a tag, until moved by hand.
-        if (status === 'ready_to_submit' || status === 'easy_apply') {
+        // 'applying' is no longer set (the applier leaves the status alone and
+        // the card is tagged instead); a run from the command line, or an older
+        // one, may still set it: such a job is approved work.
+        if (status === 'ready_to_submit' || status === 'easy_apply' || status === 'applying') {
             status = 'approved';
         }
         if (groupedJobs[status]) {
@@ -326,6 +328,9 @@ function renderBoard() {
     Object.entries(columns).forEach(([status, col]) => {
         if (col) {
             const filter = columnFilter(col.closest('.kanban-column'));
+            // Clear filters shows only while one of the column's filters is set.
+            const clearButton = col.closest('.kanban-column').querySelector('.btn-clear-filters');
+            if (clearButton) clearButton.hidden = !filter.active;
             const inTrack = groupedJobs[status] || [];
             const jobsInCol = filter.active ? inTrack.filter(job => filter.keep(job, status)) : inTrack;
             groupedJobs[status] = jobsInCol;          // what the selection may keep
@@ -468,6 +473,9 @@ function jobMetaTags(job, columnStatus) {
     const origin = jobSource(job);
     metaHtml += `<span class="meta-tag ${origin.cls}" title="${origin.title.replace(/"/g, '&quot;')}">${origin.label}</span>`;
     if (job.writing_assets) metaHtml += `<span class="meta-tag meta-writing">⏳ Writing documents...</span>`;
+    if (job.waiting_login) metaHtml += `<button class="meta-tag meta-login" title="The applier stopped at the employer's sign-in page and left it open. Log in there, then press this to carry on." onclick="event.stopPropagation(); continueApply('${job.job_id}')">🔑 Log in, then Continue ▶</button>`;
+    if (job.applying || job.status === 'applying') metaHtml += `<span class="meta-tag meta-writing" title="The applier is filling this job's form now">⏳ Applying...</span>`;
+    if (job.apply_queued && !job.applying) metaHtml += `<span class="meta-tag meta-writing" title="Waiting its turn: the applier takes it when the job before it is done">⏳ Queued for the applier</span>`;
     if (job.status === 'easy_apply') metaHtml += `<span class="meta-tag meta-easy" title="Easy Apply is never automated">✋ Easy Apply - by hand</span>`;
     if (job.status === 'ready_to_submit') metaHtml += `<span class="meta-tag meta-filled" title="The applier filled the form; it is open in Chrome, waiting for you to check and send it">📝 Form filled - send it in Chrome</span>`;
     // On the Applied board the date that matters is when it went out.
@@ -482,7 +490,7 @@ function jobMetaTags(job, columnStatus) {
 // what there is no room for on the card.
 const STATUS_NAMES = { new: 'New', to_apply: 'To Do', generated: 'To Do', approved: 'Approved',
     ready_to_submit: 'Approved (form filled)', easy_apply: 'Approved (Easy Apply)', applied: 'Applied',
-    interviewing: 'Interviewing', failed: 'Failed', account_required: 'Account Required',
+    interviewing: 'Interviewing', failed: 'Failed',
     declined: 'Declined by the employer', rejected: 'Discarded', scored: 'Discarded (below the bar)', generating: 'Writing documents',
     evaluating: 'Scoring', applying: 'Applying' };
 
@@ -527,11 +535,13 @@ function createCard(job, columnStatus) {
             <button class="btn btn-primary" onclick="openJobDetails('${job.job_id}')">View Details</button>
         </div>
     `;
-    // The whole card opens the details; the button stays as the obvious target.
-    // Controls inside the card keep their own behaviour.
+    // Clicking anywhere on the card selects it (or unselects it) for a bulk
+    // action; only View Details opens it. Controls inside the card - the
+    // buttons, links and the box itself - keep their own behaviour.
     card.addEventListener('click', (e) => {
         if (e.target.closest('button, a, input, select, textarea, label')) return;
-        openJobDetails(job.job_id);
+        if (window.getSelection && String(window.getSelection()).length) return;   // selecting text
+        toggleCardSelection(columnStatus, job.job_id, !isSelected(columnStatus, job.job_id));
     });
 
     return card;
@@ -542,13 +552,14 @@ function openJobDetails(jobId) {
     if (!job) return;
 
     const modalBody = document.getElementById('modal-body');
-    let isProcessing = job.status === 'generating' || job.status === 'evaluating';
+    let isProcessing = !!job.writing_assets || job.status === 'generating' || job.status === 'evaluating';
     let actionSection = '';
     
     if (isProcessing) {
         actionSection = `<div style="padding: 15px; margin-bottom: 20px; background: rgba(0,150,255,0.1); border-left: 3px solid var(--primary-color); border-radius: 4px;">
-            ⏳ <strong>${job.status === 'generating' ? 'Regenerating assets' : 'Re-evaluating job'}...</strong><br>
-            <small>This usually takes 20-40 seconds. The data will update automatically.</small>
+            ⏳ <strong>${job.status === 'evaluating' ? 'Re-evaluating job' : 'Writing documents'}...</strong><br>
+            <small>This usually takes one to three minutes. The job stays in its column; the data will update automatically.</small>
+            ${job.status === 'evaluating' ? '' : `<ol id="writing-steps" class="writing-steps">${writingStepsHtml(job)}</ol>`}
         </div>`;
     } else {
         // The applier writes its screenshots into the same folder as the CV
@@ -561,8 +572,9 @@ function openJobDetails(jobId) {
         let filesHtml = '';
         if (docs.length > 0) {
             const sortedFiles = [...docs].sort((a, b) => {
-                const aIsCV = a.name.includes('CV');
-                const bIsCV = b.name.includes('CV');
+                const isCV = name => /(^|_)(CV|Resume)(_|\.)/.test(name);
+                const aIsCV = isCV(a.name);
+                const bIsCV = isCV(b.name);
                 if (aIsCV && !bIsCV) return -1;
                 if (!aIsCV && bIsCV) return 1;
                 return a.name.localeCompare(b.name);
@@ -626,7 +638,6 @@ function openJobDetails(jobId) {
                 ${fillNowButton(job.job_id)}
                 <button class="btn btn-primary" onclick="showApplyOptions('${job.job_id}')">Mark as Applied</button>
                 <button class="btn" style="background-color: #ef4444; border-color: #ef4444; color: white;" onclick="showFailedOptions('${job.job_id}')">Mark as Failed</button>
-                <button class="btn" onclick="changeJobStatus('${job.job_id}', 'account_required')">Mark as Account Required</button>
             `;
         } else if (job.status === 'easy_apply') {
             // Not automated, by design: it would run inside LinkedIn on the
@@ -648,15 +659,6 @@ function openJobDetails(jobId) {
                 ${applyNowButton(job.job_id)}
                 ${fillNowButton(job.job_id)}
                 <button class="btn btn-primary" style="background-color: #22c55e; border-color: #22c55e;" onclick="changeJobStatus('${job.job_id}', 'approved')">Return to Approved</button>
-                <button class="btn" onclick="changeJobStatus('${job.job_id}', 'account_required')">Move to Account Required</button>
-            `;
-        } else if (job.status === 'account_required') {
-            contextButtonsHtml = `
-                ${applyNowButton(job.job_id)}
-                ${fillNowButton(job.job_id)}
-                <button class="btn btn-primary" onclick="showApplyOptions('${job.job_id}')">Mark as Applied</button>
-                <button class="btn btn-primary" style="background-color: #22c55e; border-color: #22c55e;" onclick="changeJobStatus('${job.job_id}', 'approved')">Return to Approved</button>
-                <button class="btn" style="background-color: #ef4444; border-color: #ef4444; color: white;" onclick="changeJobStatus('${job.job_id}', 'rejected')">✗ Discard</button>
             `;
         } else if (job.status === 'applied') {
             contextButtonsHtml = `
@@ -719,7 +721,7 @@ function openJobDetails(jobId) {
     // Where the applier starts. In safe mode it never opens LinkedIn, so a job
     // that came in with only a LinkedIn link needs the employer's page here.
     let applyLinkHtml = '';
-    if (['to_apply', 'generated', 'approved', 'failed', 'account_required', 'ready_to_submit'].includes(job.status)) {
+    if (['to_apply', 'generated', 'approved', 'failed', 'ready_to_submit'].includes(job.status)) {
         const onlyLinkedIn = /(^|\.)linkedin\.com$/i.test((() => { try { return new URL(job.link).hostname; } catch (e) { return ''; } })());
         const needed = window.modeInfo.mode === 'safe' && onlyLinkedIn && !job.apply_url;
         const hint = needed
@@ -782,6 +784,12 @@ function openJobDetails(jobId) {
         <h3>${job.company} • ${job.location}${job.is_promoted ? ' • 📢 Promoted listing' : ''}${isAdzuna(job) ? ' • Jobs by Adzuna' : ''}</h3>
         <div class="card-meta" style="margin: 0.6rem 0 1.2rem;">${jobDetailTags(job)}</div>
 
+        ${job.waiting_login ? `<div style="padding: 15px; margin-bottom: 20px; background: rgba(251,191,36,0.1); border-left: 3px solid #fbbf24; border-radius: 4px;">
+            🔑 <strong>The employer wants you to sign in.</strong> The applier left its page open in the
+            browser it is running: log in or register there, then
+            <button class="btn btn-primary" onclick="continueApply('${job.job_id}')">Continue ▶</button>
+            <br><small>The applier carries on from that page. It goes on with other queued jobs meanwhile.</small>
+        </div>` : ''}
         ${actionSection}
 
         ${applyLinkHtml}
@@ -798,7 +806,9 @@ function openJobDetails(jobId) {
         
         <div class="detail-section">
             <h4>Original Listing</h4>
-            <a href="${job.link}" target="_blank" class="btn">View on ${listingSite(job)}</a>
+            ${job.link
+                ? `<a href="${job.link}" target="_blank" class="btn">View on ${listingSite(job)}</a>`
+                : `<p>Added from ${job.source === 'pdf' ? 'an uploaded PDF' : 'pasted text'}: there is no listing to open. Paste the employer's application link above for Fill Now.</p>`}
         </div>
         
         <div class="detail-section">
@@ -820,20 +830,26 @@ function openJobDetails(jobId) {
     // Polling logic
     if (window.currentPollInterval) clearInterval(window.currentPollInterval);
     if (isProcessing) {
-        window.currentPollInterval = setInterval(async () => {
+        const poll = async () => {
             try {
                 const res = await fetch(`/api/jobs/${jobId}`);
                 if (res.ok) {
                     const updatedJob = await res.json();
-                    if (updatedJob.status !== 'generating' && updatedJob.status !== 'evaluating') {
+                    if (!updatedJob.writing_assets && updatedJob.status !== 'generating' && updatedJob.status !== 'evaluating') {
                         const idx = allJobs.findIndex(j => j.job_id === jobId);
                         if (idx > -1) allJobs[idx] = updatedJob;
                         renderBoard();
                         openJobDetails(jobId);
+                    } else {
+                        // Still at it: show the steps so far.
+                        const list = document.getElementById('writing-steps');
+                        if (list) list.innerHTML = writingStepsHtml(updatedJob);
                     }
                 }
             } catch (e) {}
-        }, 3000);
+        };
+        poll();
+        window.currentPollInterval = setInterval(poll, 2000);
     }
 }
 
@@ -887,9 +903,12 @@ window.submitRegen = async function(jobId) {
         });
         
         // Update local status to trigger loading UI immediately
+        // Regenerating keeps the status (the card stays put) and tags it;
+        // re-evaluating holds the job in 'evaluating' while it is scored.
         const idx = allJobs.findIndex(j => j.job_id === jobId);
         if (idx > -1) {
-            allJobs[idx].status = mode === 'regenerate' ? 'generating' : 'evaluating';
+            if (mode === 'regenerate') allJobs[idx].writing_assets = true;
+            else allJobs[idx].status = 'evaluating';
             renderBoard();
             openJobDetails(jobId);
         }
@@ -976,13 +995,9 @@ const DECLINED = { label: 'Mark as Declined', status: 'declined' };
 const BULK_ACTIONS = {
     new: [REEVALUATE, REJECT],
     to_apply: [{ label: '✓ Approve', status: 'approved' }, FILL, APPLY, REEVALUATE, REJECT],
-    failed: [{ label: 'Return to Approved', status: 'approved' }, FILL, APPLY,
-             { label: 'Move to Account Required', status: 'account_required' }, REJECT],
-    account_required: [{ label: 'Return to Approved', status: 'approved' }, FILL, APPLY,
-                       { label: 'Mark as Applied', status: 'applied' }, REJECT],
+    failed: [{ label: 'Return to Approved', status: 'approved' }, FILL, APPLY, REJECT],
     approved: [FILL, APPLY, { label: 'Mark as Applied', status: 'applied' },
-               { label: 'Mark as Failed', status: 'failed' },
-               { label: 'Mark as Account Required', status: 'account_required' }, REJECT],
+               { label: 'Mark as Failed', status: 'failed' }, REJECT],
     applied: [{ label: 'Mark as Interviewing', status: 'interviewing' }, DECLINED],
     interviewing: [{ label: 'Back to Applied', status: 'applied' }, DECLINED],
     declined: [{ label: 'Back to Applied', status: 'applied' }, { label: 'Back to Interviewing', status: 'interviewing' }],
@@ -1145,8 +1160,8 @@ window.changeJobStatus = async function(jobId, newStatus) {
     }
 }
 
-// Poll a freshly approved job until its documents exist (or it lands in
-// Failed), then redraw so the badge clears and the files show up.
+// Poll a job whose documents are being written until the server says they
+// are done, then redraw so the badge clears and the files show up.
 async function waitForAssets(jobId, attempts = 60) {
     for (let i = 0; i < attempts; i++) {
         await new Promise(r => setTimeout(r, 5000));
@@ -1156,7 +1171,9 @@ async function waitForAssets(jobId, attempts = 60) {
         } catch (e) {
             continue;
         }
-        if ((job.files && job.files.length) || job.status === 'failed') {
+        // Done when the server no longer lists it as being written: the
+        // first file lands long before the last.
+        if (!job.writing_assets) {
             await fetchJobs();
             return;
         }
@@ -1314,9 +1331,14 @@ window.triggerApply = async function(jobId = null, submit = true) {
             if (hoverBox) hoverBox.classList.remove('active');
             return false;
         }
-        if (data.status === 'already_running') {
-            alert("An application run is already in progress.");
-            return false;
+        // Queued behind a run already going: it is picked up when the job
+        // before it is done - nothing to wait for here.
+        if (data.status === 'queued' || data.status === 'already_queued') {
+            (jobIds || []).forEach(id => {
+                const job = allJobs.find(j => j.job_id === id);
+                if (job && !job.applying) job.apply_queued = true;
+            });
+            renderBoard();
         }
         if (jobIds) closeModal();
         pollScraperStatus();
@@ -1417,7 +1439,8 @@ window.pollScraperStatus = async function() {
             }
             
             if (data.current_stage) {
-                stageEl.innerText = data.current_stage;
+                stageEl.innerText = data.current_stage
+                    + (data.apply_queued ? ` - ${data.apply_queued} more queued` : '');
                 if (data.total > 0) {
                     progEl.innerText = `${data.processed} / ${data.total} processed`;
                 } else {
@@ -1467,7 +1490,11 @@ function setupDragAndDrop() {
         });
     });
 
+    // The columns outlive every redraw, so their handlers go on once: added
+    // on each renderBoard they piled up, and one drop sent dozens of moves.
     columns.forEach(col => {
+        if (col.dataset.dropReady) return;
+        col.dataset.dropReady = '1';
         col.addEventListener('dragover', e => {
             e.preventDefault();
             const afterElement = getDragAfterElement(col, e.clientY);
@@ -1481,6 +1508,7 @@ function setupDragAndDrop() {
 
         col.addEventListener('drop', async e => {
             const draggable = document.querySelector('.dragging');
+            if (!draggable) return;
             const newStatus = col.parentElement.dataset.status;
             const jobId = draggable.dataset.id;
             
@@ -1536,8 +1564,25 @@ window.openAddJob = function() {
     input.value = '';
     const file = document.getElementById('add-job-file');
     if (file) file.value = '';
+    const text = document.getElementById('add-job-text');
+    if (text) text.value = '';
+    setAddJobPdf(null);
     updateAddJobCount();
     input.focus();
+}
+
+// An advert uploaded as a PDF: held until Fetch & score, shown with a way
+// to drop it again.
+window.addJobPdf = null;
+function setAddJobPdf(file) {
+    window.addJobPdf = file;
+    const el = document.getElementById('add-job-pdf');
+    if (!el) return;
+    if (!file) { el.style.display = 'none'; el.innerHTML = ''; return; }
+    const esc = t => String(t ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;');
+    el.style.display = 'block';
+    el.innerHTML = `📄 <strong>${esc(file.name)}</strong> - read as the advert `
+        + `<button class="btn" style="padding: 2px 10px;" onclick="setAddJobPdf(null)">Remove</button>`;
 }
 
 // The links in the box: one per line, or anywhere in pasted text.
@@ -1562,6 +1607,11 @@ document.addEventListener('input', e => { if (e.target.id === 'add-job-url') upd
 window.loadAddJobFile = async function(input) {
     const file = input.files && input.files[0];
     if (!file) return;
+    if (/\.pdf$/i.test(file.name) || file.type === 'application/pdf') {
+        setAddJobPdf(file);                     // the advert itself, not a list of links
+        input.value = '';
+        return;
+    }
     try {
         const text = await file.text();
         const res = await fetch('/api/links/parse', {
@@ -1612,7 +1662,10 @@ window.cancelAddJobChoice = function() {
 window.submitAddJob = async function(confirmed = false) {
     const urls = addJobUrls();
     const instructions = document.getElementById('add-job-instructions').value.trim();
-    if (!urls.length) { addJobStatus('Paste a job URL first.', '#f87171'); return; }
+    const pasted = (document.getElementById('add-job-text')?.value || '').trim();
+    // An uploaded PDF, else pasted text, else the links.
+    if (window.addJobPdf || pasted) return submitAddJobAdvert(pasted, instructions);
+    if (!urls.length) { addJobStatus('Paste a link or the advert text, or upload a PDF first.', '#f87171'); return; }
     if (urls.length > 1) return submitAddJobs(urls, instructions);
     const url = urls[0];
 
@@ -1662,6 +1715,41 @@ window.submitAddJob = async function(confirmed = false) {
         addJobStatus('Could not start: ' + e, '#f87171');
         submit.disabled = false; submit.innerText = 'Fetch & score';
     }
+}
+
+// One advert given as a PDF or as text: read, scored and put on To Do.
+async function submitAddJobAdvert(text, instructions) {
+    const submit = document.getElementById('add-job-submit');
+    submit.disabled = true;
+    submit.innerText = 'Working...';
+    try {
+        let res;
+        if (window.addJobPdf) {
+            addJobStatus(`Reading ${window.addJobPdf.name}...`);
+            const form = new FormData();
+            form.append('file', window.addJobPdf);
+            form.append('instructions', instructions);
+            res = await fetch('/api/jobs/from-pdf', { method: 'POST', body: form });
+        } else {
+            addJobStatus('Reading the pasted advert...');
+            res = await fetch('/api/jobs/from-text', {
+                method: 'POST', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ text: text, instructions: instructions })
+            });
+        }
+        const data = await res.json();
+        if (data.status === 'already_running') {
+            addJobStatus('Another job is being added right now - try again in a moment.', '#fbbf24');
+        } else if (data.status !== 'started') {
+            addJobStatus(data.error || 'Could not start.', '#f87171');
+        } else {
+            pollAddJob();
+            return;
+        }
+    } catch (e) {
+        addJobStatus('Could not start: ' + e, '#f87171');
+    }
+    submit.disabled = false; submit.innerText = 'Fetch & score';
 }
 
 // Several links: queued, read and scored in the background, one after another.
@@ -2015,6 +2103,7 @@ function addSortControls() {
                 clear.className = 'btn-clear-filters';
                 clear.textContent = 'Clear filters';
                 clear.title = "Clear this column's filters";
+                clear.hidden = true;
                 clear.onclick = () => window.clearColumnFilters(clear);
                 header.appendChild(clear);
             }
@@ -2023,3 +2112,38 @@ function addSortControls() {
 }
 addSortControls();
 document.addEventListener('DOMContentLoaded', () => { addSortControls(); if (allJobs.length) renderBoard(); });
+
+
+// A job paused at an employer's sign-in wall: once logged in in its open tab,
+// hand it back to the running applier, which carries on from that page.
+window.continueApply = async function(jobId) {
+    try {
+        const res = await fetch(`/api/jobs/${jobId}/continue`, { method: 'POST' });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) { alert(data.error || 'Could not continue.'); return; }
+        const job = allJobs.find(j => j.job_id === jobId);
+        if (job) { job.waiting_login = false; job.apply_queued = true; }
+        renderBoard();
+        if (document.getElementById('job-modal').classList.contains('active')) openJobDetails(jobId);
+        pollScraperStatus();
+    } catch (e) {
+        alert('Could not continue: ' + e);
+    }
+};
+
+
+// The steps of a generation so far: done ones with a tick and how long they
+// took, the current one with a spinner and how long it has been running.
+function writingStepsHtml(job) {
+    const steps = job.writing_steps || [];
+    if (!steps.length) return '<li class="step-current">⏳ Starting...</li>';
+    const esc = t => String(t ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;');
+    const now = job.server_time || (Date.now() / 1000);
+    const took = secs => secs < 60 ? `${Math.round(secs)} s` : `${Math.floor(secs / 60)} min ${Math.round(secs % 60)} s`;
+    return steps.map(([at, message], i) => {
+        const last = i === steps.length - 1;
+        const until = last ? now : steps[i + 1][0];
+        return `<li class="${last ? 'step-current' : 'step-done'}">${last ? '⏳' : '✓'} ${esc(message)}`
+            + ` <span class="step-time">${took(Math.max(0, until - at))}</span></li>`;
+    }).join('');
+}

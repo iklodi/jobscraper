@@ -67,9 +67,33 @@ def company_key(company):
     return company_aliases().get(text, text)
 
 
+# A company named with its short form beside it: "Long Name (ABC)",
+# "ABC (Long Name)", "ABC - Long Name", "ABC | Long Name".
+NAME_PARTS = re.compile(r'\(([^)]*)\)|\s+[-–|]\s+')
+
+
+def company_names(company):
+    """The keys a company is known by: the whole name, and when it gives its
+    short form beside it, each part on its own (at least 3 letters, so a
+    stray bracket does not match everything)."""
+    whole = company_key(company)
+    names = {whole} if whole else set()
+    parts = [p for p in NAME_PARTS.split(company or '') if p and p.strip()]
+    if len(parts) > 1:
+        names |= {k for k in map(company_key, parts) if len(k.replace(' ', '')) >= 3}
+    return names
+
+
 def same_company(a, b):
-    a, b = company_key(a), company_key(b)
-    return bool(a) and (a == b or a in RELISTERS or b in RELISTERS)
+    """The same employer, however the two names are written: "International
+    Example Federation (IEF)" is "IEF (International Example Federation)"
+    and "IEF". Job-Room re-lists every employer's adverts."""
+    ka, kb = company_key(a), company_key(b)
+    if not ka:
+        return False
+    if ka == kb or ka in RELISTERS or kb in RELISTERS:
+        return True
+    return bool(company_names(a) & company_names(b))
 
 
 def already_listed(title, company):

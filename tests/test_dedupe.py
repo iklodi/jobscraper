@@ -69,3 +69,14 @@ def test_dry_run_moves_nothing(jobs):
     jobs('2', 'AI Architect', 'Example', 'new')
     assert dedupe.sweep(dry_run=True) == [('2', '1')]
     assert status('2') == 'new'
+
+
+def test_a_company_matches_its_short_form_however_it_is_written():
+    full = 'International Example Federation (IEF)'
+    for other in ('IEF (International Example Federation)', 'IEF',
+                  'International Example Federation', 'IEF - International Example Federation'):
+        assert dedupe.same_company(full, other), other
+        assert dedupe.same_company(other, full), other
+    assert not dedupe.same_company(full, 'Example Air (EXA)')
+    assert not dedupe.same_company('Example (AB)', 'Other (AB)'), 'two letters are too few to go on'
+    assert not dedupe.same_company('', 'IEF')

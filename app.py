@@ -54,58 +54,95 @@ def get_files_for_job(job_id):
 # database so the scraper still knows it has seen them and will not re-add them.
 REJECTED_BOARD_DAYS = int(os.environ.get('REJECTED_BOARD_DAYS', 7))
 
+# What a card shows (and the board's filters and sorts read): everything
+# but the advert, the scoring reasoning, the notes and the history, which
+# only the detail view needs and which were nine tenths of the board's load
+# (7 MB for 1,000 jobs). /api/jobs/<id> sends the whole job.
+CARD_COLUMNS = (
+    'job_id', 'title', 'company', 'location', 'link', 'score', 'status', 'created_at',
+    'estimated_salary', 'is_recruiter', 'is_promoted', 'apply_url', 'apply_type', 'source',
+    'jd_language', 'hiring_manager_name', 'fetch_attempts', 'track', 'scored_by', 'salary_annual',
+)
+DETAIL_COLUMNS = CARD_COLUMNS + ('reasoning', 'description', 'application_notes', 'factor_scores')
+
+# applied_at: when the job actually moved to Applied. Older rows predate
+# job_history, so fall back to the last thing that happened to them and
+# finally to when they were scraped, rather than sorting them as blank.
+# updated_at: the last time anything happened to it - a move or a note.
+# One pass over job_history for all jobs, not two subqueries per job.
+JOB_SELECT = '''
+    SELECT {columns},
+           COALESCE(h.applied, h.last, j.created_at) AS applied_at,
+           COALESCE(h.last, j.created_at) AS updated_at
+    FROM jobs j
+    LEFT JOIN (SELECT job_id, MAX(created_at) AS last,
+                      MAX(CASE WHEN new_status = 'applied' THEN created_at END) AS applied
+                 FROM job_history {history_where} GROUP BY job_id) h ON h.job_id = j.job_id
+'''
+
+
+def _job_select(columns, history_where=''):
+    return JOB_SELECT.format(columns=', '.join('j.' + c for c in columns), history_where=history_where)
+
+
+def _run_flags(j_dict, queued, applying, paused):
+    job_id = j_dict['job_id']
+    j_dict['writing_assets'] = job_id in WRITING
+    j_dict['apply_queued'] = job_id in queued
+    j_dict['applying'] = job_id in applying
+    j_dict['waiting_login'] = job_id in paused
+    return j_dict
+
+
 @app.route('/api/jobs', methods=['GET'])
 def get_jobs():
+    """The board: one row per card, without the heavy fields."""
     conn = get_db_connection()
-    # applied_at: when the job actually moved to Applied. Older rows predate
-    # job_history, so fall back to the last thing that happened to them and
-    # finally to when they were scraped, rather than sorting them as blank.
-    jobs = conn.execute('''
-        SELECT j.job_id, j.title, j.company, j.location, j.link, j.score, j.reasoning,
-               j.status, j.created_at, j.estimated_salary, j.is_recruiter, j.is_promoted,
-               j.description, j.application_notes, j.apply_url, j.apply_type,
-               j.source, j.jd_language, j.hiring_manager_name, j.fetch_attempts, j.track,
-               j.factor_scores, j.scored_by, j.salary_annual,
-               COALESCE(
-                   (SELECT MAX(h.created_at) FROM job_history h
-                     WHERE h.job_id = j.job_id AND h.new_status = 'applied'),
-                   (SELECT MAX(h.created_at) FROM job_history h
-                     WHERE h.job_id = j.job_id),
-                   j.created_at
-               ) AS applied_at,
-               -- Last time anything happened to this job: a move between
-               -- columns or a note. Falls back to when it was scraped.
-               COALESCE(
-                   (SELECT MAX(h.created_at) FROM job_history h
-                     WHERE h.job_id = j.job_id),
-                   j.created_at
-               ) AS updated_at
-        FROM jobs j
+    jobs = conn.execute(_job_select(CARD_COLUMNS) + '''
         WHERE j.status NOT IN ('rejected', 'scored')
            OR j.created_at >= datetime('now', ?)
         ORDER BY updated_at DESC
     ''', (f'-{REJECTED_BOARD_DAYS} days',)).fetchall()
-    
-    job_list = []
-    queued = queued_for_apply()
-    applying = applying_now()
-    paused = waiting_login()
-    for job in jobs:
-        j_dict = dict(job)
-        j_dict['files'] = get_files_for_job(j_dict['job_id'])
-        j_dict['writing_assets'] = j_dict['job_id'] in WRITING
-        j_dict['apply_queued'] = j_dict['job_id'] in queued
-        j_dict['applying'] = j_dict['job_id'] in applying
-        j_dict['waiting_login'] = j_dict['job_id'] in paused
-        
-        # Fetch history for this job
-        hist_rows = conn.execute('SELECT event_type, old_status, new_status, note, created_at FROM job_history WHERE job_id = ? ORDER BY created_at DESC', (j_dict['job_id'],)).fetchall()
-        j_dict['history'] = [dict(h) for h in hist_rows]
-        
-        job_list.append(j_dict)
-        
     conn.close()
-    return jsonify(job_list)
+    queued, applying, paused = queued_for_apply(), applying_now(), waiting_login()
+    return jsonify([_run_flags(dict(job), queued, applying, paused) for job in jobs])
+
+
+def job_detail(job_id):
+    """One job whole, for the detail view: the card's fields plus the advert,
+    the reasoning, notes, factors, history and files. None if unknown."""
+    conn = get_db_connection()
+    job = conn.execute(_job_select(DETAIL_COLUMNS, 'WHERE job_id = ?') + ' WHERE j.job_id = ?',
+                       (job_id, job_id)).fetchone()
+    if not job:
+        conn.close()
+        return None
+    history = conn.execute('SELECT event_type, old_status, new_status, note, created_at FROM job_history '
+                           'WHERE job_id = ? ORDER BY created_at DESC', (job_id,)).fetchall()
+    conn.close()
+    j_dict = _run_flags(dict(job), queued_for_apply(), applying_now(), waiting_login())
+    j_dict['history'] = [dict(h) for h in history]
+    j_dict['files'] = get_files_for_job(job_id)
+    return j_dict
+
+
+@app.after_request
+def compress_json(response):
+    """gzip the API's JSON for browsers that take it: the board's list is
+    mostly repeated keys and shrinks about tenfold (it matters over a phone
+    connection more than on this machine)."""
+    import gzip
+    if (response.mimetype == 'application/json' and response.status_code == 200
+            and not response.direct_passthrough
+            and 'gzip' in request.headers.get('Accept-Encoding', '').lower()
+            and 'Content-Encoding' not in response.headers):
+        data = response.get_data()
+        if len(data) > 2048:
+            response.set_data(gzip.compress(data, compresslevel=5))
+            response.headers['Content-Encoding'] = 'gzip'
+            response.headers['Content-Length'] = str(len(response.get_data()))
+            response.vary.add('Accept-Encoding')
+    return response
 
 # Where a bulk action on the board may move jobs: the columns a person
 # decides on. The transient statuses belong to a background run.
@@ -287,27 +324,13 @@ def get_tracks():
 
 @app.route('/api/jobs/<job_id>', methods=['GET'])
 def get_job(job_id):
-    conn = get_db_connection()
-    job = conn.execute('''
-        SELECT job_id, title, company, location, link, score, reasoning, status, created_at, 
-               estimated_salary, is_recruiter, is_promoted, description, application_notes,
-               apply_url, apply_type, factor_scores, scored_by
-        FROM jobs WHERE job_id = ?
-    ''', (job_id,)).fetchone()
-    conn.close()
-    
-    if not job:
-        return jsonify({'error': 'Not found'}), 404
-        
-    j_dict = dict(job)
-    j_dict['files'] = get_files_for_job(job_id)
-    j_dict['writing_assets'] = job_id in WRITING
     import time
+    j_dict = job_detail(job_id)
+    if not j_dict:
+        return jsonify({'error': 'Not found'}), 404
     with _writing_lock:
         j_dict['writing_steps'] = list(WRITING_STEPS.get(job_id, [])) if job_id in WRITING else []
     j_dict['server_time'] = time.time()
-    j_dict['applying'] = job_id in applying_now()
-    j_dict['waiting_login'] = job_id in waiting_login()
     return jsonify(j_dict)
 
 def bg_generate(job_id, instructions, cv_language=None, cl_language=None):

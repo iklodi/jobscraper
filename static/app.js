@@ -8,7 +8,7 @@ function linkedJobId() {
 
 function openLinkedJob() {
     const id = linkedJobId();
-    if (id && allJobs.some(j => j.job_id === id)) openJobDetails(id);
+    if (id) openJobDetails(id);
 }
 
 // Show which job is open in the address bar, replacing - not adding to - the
@@ -547,9 +547,24 @@ function createCard(job, columnStatus) {
     return card;
 }
 
-function openJobDetails(jobId) {
-    const job = allJobs.find(j => j.job_id === jobId);
+// The board holds only what the cards show (/api/jobs); the advert, the
+// reasoning, notes, factors, history and files come with the job itself,
+// fetched when its details open. A failed fetch shows what the card has.
+async function openJobDetails(jobId) {
+    let job = allJobs.find(j => j.job_id === jobId);
+    try {
+        const res = await fetch(`/api/jobs/${encodeURIComponent(jobId)}`);
+        if (res.ok) {
+            const full = await res.json();
+            if (job) Object.assign(job, full); else { job = full; allJobs.push(full); }
+        }
+    } catch (e) {}
     if (!job) return;
+    renderJobDetails(job);
+}
+
+function renderJobDetails(job) {
+    const jobId = job.job_id;
 
     const modalBody = document.getElementById('modal-body');
     let isProcessing = !!job.writing_assets || job.status === 'generating' || job.status === 'evaluating';
@@ -837,9 +852,9 @@ function openJobDetails(jobId) {
                     const updatedJob = await res.json();
                     if (!updatedJob.writing_assets && updatedJob.status !== 'generating' && updatedJob.status !== 'evaluating') {
                         const idx = allJobs.findIndex(j => j.job_id === jobId);
-                        if (idx > -1) allJobs[idx] = updatedJob;
+                        if (idx > -1) Object.assign(allJobs[idx], updatedJob);
                         renderBoard();
-                        openJobDetails(jobId);
+                        renderJobDetails(idx > -1 ? allJobs[idx] : updatedJob);
                     } else {
                         // Still at it: show the steps so far.
                         const list = document.getElementById('writing-steps');

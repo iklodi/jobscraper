@@ -298,6 +298,8 @@ python applier.py --limit 5       # fill approved applications, without sending
 python applier.py --submit        # fill and submit
 python generate_from_url.py URL   # score one advert by link (--generate to write documents too)
 python infomaniak.py              # list available models and check the credentials
+python llm.py                     # which models (and effort) each task uses, per provider
+python llm.py --models            # every chat model your keys can use, to pick from
 python adzuna.py                  # run the Adzuna searches and fetch their descriptions
 python alerts.py --suggest        # the LinkedIn job alerts that match search_criteria.md
 python ats_feeds.py               # read the employers' feeds in companies.yaml

@@ -312,9 +312,8 @@ Retries with jittered backoff across 408/429/5xx. Any one provider is enough to
 run; `evaluate.any_model_configured()` is the gate.
 
 ### `claude.py` / `llm.py`
-`claude.py` is Anthropic's Claude API (`ANTHROPIC_API_KEY`, `CLAUDE_MODEL`
-default `claude-opus-5-5`, `CLAUDE_MODEL_SCORING` / `CLAUDE_MODEL_WRITING` per
-task via `llm.chat_json(task=)`, `CLAUDE_EFFORT` default `medium`), with the same
+`claude.py` is Anthropic's Claude API (`ANTHROPIC_API_KEY`, default model
+`claude-opus-5-5`, effort `medium`), with the same
 `chat_json(prompt, schema)` as Infomaniak. **Prompt caching**: the scorer and
 the generator pass `cache_prefix`, the start of the prompt that is the same
 for every job (the CV, and for the generator the dossier too), which goes as
@@ -405,9 +404,25 @@ application.
 
 ## Models
 
+**Per task, for every provider** (`model_settings.py`): `<P>_MODELS`,
+`<P>_MODELS_SCORING`, `<P>_MODELS_WRITING` (cascades) and `<P>_EFFORT`,
+`<P>_EFFORT_SCORING`, `<P>_EFFORT_WRITING`, with `<P>` one of CLAUDE,
+INFOMANIAK, GEMINI, GROQ. `llm.chat_json(task=)` hands every provider the
+task ('scoring': the scorer and the small reads around it; 'writing': CVs,
+letters, translation; none: the applier, declines), and each reads its own.
+A task's setting beats the general one, which beats the module's default.
+Effort is Claude's `effort`, Infomaniak's and Groq's `reasoning_effort`,
+Gemini's thinking level, mapped to the nearest level each has
+(`effort_for`); a model that answers 400 to it is asked again without and
+not sent it again in the process. Claude's older `CLAUDE_MODEL` /
+`CLAUDE_MODEL_SCORING` / `CLAUDE_MODEL_WRITING` still work. `python llm.py`
+prints what each task uses; `--models` lists what the keys can use. The
+weight sets in `scoring_weights.yaml` are per model, so a model newly used
+for scoring has none of its own until `scoring.fit` is run for it.
+
 `LLM_PROVIDERS` sets the order; by default Infomaniak (`google/gemma-4-31B-it`
 → `mistralai/Mistral-Small-4-119B` → `swiss-ai/Apertus-v1.5-70B`), then Claude
-(`CLAUDE_MODEL`), then the Gemini cascade, then Groq's `gpt-oss` models. The
+(`claude-opus-5-5`), then the Gemini cascade, then Groq's `gpt-oss` models. The
 cascades live in `llm.py` and are shared by every caller.
 
 gemma leads despite being slower. Scoring the same 395 jobs with gemma and

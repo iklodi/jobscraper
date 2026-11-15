@@ -8,10 +8,14 @@ copy is made for the API (`strict_schema`).
 
 Set in .env to enable:
     ANTHROPIC_API_KEY=...        from platform.claude.com
-    CLAUDE_MODEL=...             optional, default claude-opus-5-5
-    CLAUDE_MODEL_SCORING=...     optional, for scoring jobs (else CLAUDE_MODEL)
-    CLAUDE_MODEL_WRITING=...     optional, for CVs, letters and translation (else CLAUDE_MODEL)
-    CLAUDE_EFFORT=...            optional: low | medium (default) | high | xhigh | max
+    CLAUDE_MODELS=...            optional, default claude-opus-5-5
+    CLAUDE_MODELS_SCORING=...    optional, for scoring jobs (else CLAUDE_MODELS)
+    CLAUDE_MODELS_WRITING=...    optional, for CVs, letters and translation
+    CLAUDE_EFFORT=...            optional: low | medium (default) | high | xhigh | max,
+                                 and CLAUDE_EFFORT_SCORING / _WRITING per task
+(model_settings.py; CLAUDE_MODEL, CLAUDE_MODEL_SCORING and _WRITING, the
+older names, still work.) Only the first model of a list is asked: the
+SDK retries on its own, and the next provider is the fallback.
 
 Prompt caching: a caller may name the start of its prompt that is the same
 for every job (`cache_prefix` - the candidate's CV and dossier). That part
@@ -28,16 +32,17 @@ import json
 import os
 import threading
 
+import model_settings
+
 DEFAULT_MODEL = 'claude-opus-5-5'
 DEFAULT_EFFORT = 'medium'
+EFFORTS = ('low', 'medium', 'high', 'xhigh', 'max')
 MAX_TOKENS = 32000
 TIMEOUT = 600
 RETRIES = 4
 # Keywords structured outputs does not accept; the prompts state any bound.
 UNSUPPORTED = {'minimum', 'maximum', 'exclusiveMinimum', 'exclusiveMaximum', 'multipleOf',
                'minLength', 'maxLength', 'minItems', 'maxItems', 'uniqueItems', 'pattern'}
-
-TASKS = {'scoring': 'CLAUDE_MODEL_SCORING', 'writing': 'CLAUDE_MODEL_WRITING'}
 
 _client = None
 # model -> {'requests', 'input_tokens', 'cache_creation_input_tokens',
@@ -53,13 +58,12 @@ def last_model():
 
 def get_config(task=None):
     """(api key, model, effort) or None when not configured. `task`
-    ('scoring', 'writing') picks that task's model when one is set."""
+    ('scoring', 'writing') picks that task's model and effort when set."""
     key = os.environ.get('ANTHROPIC_API_KEY', '').strip()
     if not key:
         return None
-    model = (os.environ.get(TASKS.get(task, ''), '').strip() if task in TASKS else '') \
-        or os.environ.get('CLAUDE_MODEL', '').strip() or DEFAULT_MODEL
-    effort = os.environ.get('CLAUDE_EFFORT', '').strip().lower() or DEFAULT_EFFORT
+    model = model_settings.models('claude', task, [DEFAULT_MODEL])[0]
+    effort = model_settings.effort_for(EFFORTS, model_settings.effort('claude', task, DEFAULT_EFFORT))
     return key, model, effort
 
 
@@ -109,20 +113,21 @@ def _get_client(key):
     return _client
 
 
-def chat_json(prompt, schema, temperature=None, models=None, task=None, cache_prefix=None):
+def chat_json(prompt, schema, temperature=None, models=None, task=None, cache_prefix=None, effort=None):
     """Ask Claude for an object matching `schema` (a JSON Schema dict).
 
     `temperature` is accepted for the callers' sake and not sent: current
     Claude models reject sampling parameters. `models` overrides the model
-    (first entry); `task` picks CLAUDE_MODEL_SCORING / _WRITING;
+    (first entry) and `effort` the effort; `task` picks the task's settings;
     `cache_prefix` is the start of `prompt` to cache. Returns None if
     unconfigured or on failure.
     """
     config = get_config(task)
     if not config:
         return None
-    key, model, effort = config
+    key, model, task_effort = config
     model = (models or [model])[0]
+    effort = model_settings.effort_for(EFFORTS, effort) or task_effort
     import anthropic
     try:
         # Streamed: a generator answer with thinking can run long, and the

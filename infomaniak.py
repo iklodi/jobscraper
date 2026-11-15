@@ -16,6 +16,11 @@ Set in .env to enable:
     INFOMANIAK_API_TOKEN=...     token with the 'ai-tools' scope
     INFOMANIAK_PRODUCT_ID=...    from GET https://api.infomaniak.com/1/ai
     INFOMANIAK_MODELS=a,b,c      optional, overrides the cascade below
+    INFOMANIAK_MODELS_SCORING=…  optional, per task (and _WRITING)
+    INFOMANIAK_EFFORT=…          optional reasoning effort, low | medium | high
+                                 (and _SCORING / _WRITING); see model_settings.py
+A model that rejects `reasoning_effort` is asked again without it, and
+not sent it again in this process.
 
 With no token the helpers below return None and the callers fall through to
 Gemini and Groq exactly as before.
@@ -28,6 +33,8 @@ import threading
 import time
 
 import requests
+
+import model_settings
 
 API_ROOT = 'https://api.infomaniak.com'
 # Tried in order. Timings are per real evaluation prompt (career dossier +
@@ -58,6 +65,10 @@ TIMEOUT = 180
 RETRIES = 5
 # 429 is the throttle, the 5xx family shows up as a transient under load.
 RETRY_STATUS = {408, 429, 500, 502, 503, 504}
+# The OpenAI-style reasoning_effort levels.
+EFFORTS = ('low', 'medium', 'high')
+# Models that answered 400 to reasoning_effort: not sent it again.
+_NO_EFFORT = set()
 
 
 def _retry_after(res, fallback):
@@ -71,15 +82,14 @@ def _retry_after(res, fallback):
     return fallback + random.uniform(0, 1)
 
 
-def get_config():
-    """(token, product_id, [model, ...]) or None when not configured."""
+def get_config(task=None):
+    """(token, product_id, [model, ...]) or None when not configured. `task`
+    ('scoring', 'writing') picks that task's cascade when one is set."""
     token = os.environ.get('INFOMANIAK_API_TOKEN')
     product_id = os.environ.get('INFOMANIAK_PRODUCT_ID')
     if not token or not product_id:
         return None
-    models = [m.strip() for m in
-              os.environ.get('INFOMANIAK_MODELS', '').split(',') if m.strip()]
-    return token, product_id, models or DEFAULT_MODELS
+    return token, product_id, model_settings.models('infomaniak', task, DEFAULT_MODELS)
 
 
 def list_models():
@@ -117,20 +127,22 @@ def last_model():
     return getattr(_last, 'model', None)
 
 
-def chat_json(prompt, schema, temperature=0.1, models=None):
+def chat_json(prompt, schema, temperature=0.1, models=None, task=None, effort=None):
     """Ask Infomaniak for an object matching `schema` (a JSON Schema dict).
 
     `models` overrides the configured cascade, for callers that want one
-    named model rather than whichever answers first.
+    named model rather than whichever answers first; `task` picks the
+    task's cascade and effort, `effort` overrides the effort.
 
     Returns None if unconfigured or if every model in the cascade fails, so
     the caller can fall through to its existing providers.
     """
-    config = get_config()
+    config = get_config(task)
     if not config:
         return None
     token, product_id, cascade = config
     models = models or cascade
+    effort = model_settings.effort_for(EFFORTS, effort or model_settings.effort('infomaniak', task))
     url = f'{API_ROOT}/2/ai/{product_id}/openai/v1/chat/completions'
     headers = {'Authorization': f'Bearer {token}',
                'Content-Type': 'application/json'}
@@ -139,12 +151,16 @@ def chat_json(prompt, schema, temperature=0.1, models=None):
         'json_schema': {'name': 'result', 'strict': True, 'schema': schema},
     }
 
-    body_for = lambda model: {
-        'model': model,
-        'messages': [{'role': 'user', 'content': prompt}],
-        'response_format': response_format,
-        'temperature': temperature,
-    }
+    def body_for(model):
+        body = {
+            'model': model,
+            'messages': [{'role': 'user', 'content': prompt}],
+            'response_format': response_format,
+            'temperature': temperature,
+        }
+        if effort and model not in _NO_EFFORT:
+            body['reasoning_effort'] = effort
+        return body
 
     for model in models:
         delay = 2
@@ -160,6 +176,11 @@ def chat_json(prompt, schema, temperature=0.1, models=None):
                         time.sleep(wait)
                         delay = min(delay * 2, 30)
                         continue
+                if res.status_code == 400 and effort and model not in _NO_EFFORT:
+                    # Not every model reasons: ask again without the effort.
+                    print(f"  -> Infomaniak {model} refused reasoning_effort={effort}; asking without it")
+                    _NO_EFFORT.add(model)
+                    res = requests.post(url, headers=headers, timeout=TIMEOUT, json=body_for(model))
                 res.raise_for_status()
                 content = res.json()['choices'][0]['message']['content']
                 answer = json.loads(_strip_fence(content))

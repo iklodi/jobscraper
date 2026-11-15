@@ -248,7 +248,7 @@ async def run_scraper():
                     page = fresh
                     try:
                         pages_processed += 1
-                        progress_tracker.set_status(f"Scraping '{keyword}'", pages_processed, total_pages)
+                        progress_tracker.set_status(f"Searching '{keyword}'", pages_processed, total_pages)
                         search_url = search_results_url(keyword, location, page_num * 25, type_codes)
 
                         print(f"Searching for jobs: {keyword} in {location} (Page {page_num + 1})")

@@ -44,7 +44,7 @@ async def main():
         # LinkedIn jobs come only from the job-alert emails below.
         print("=== Step 1: Safe mode - no LinkedIn search ===")
     elif not skip_scrape:
-        print("=== Step 1: Scraping LinkedIn Jobs ===")
+        print("=== Step 1: LinkedIn searches (full mode) ===")
         try:
             keyword_stats = await run_scraper()
         except Exception as e:
@@ -58,7 +58,7 @@ async def main():
             progress_tracker.clear_status()
             return
     else:
-        print("=== Step 1: Scraping Skipped (--no-scrape flag used) ===")
+        print("=== Step 1: New jobs skipped (--no-scrape) ===")
 
     # LinkedIn's job-alert emails, in either mode: reading mail touches no
     # LinkedIn account, and in full mode they bring jobs the scraper's searches

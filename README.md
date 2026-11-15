@@ -1,25 +1,28 @@
-# LinkedIn AI Job Scraper
+# Job Scraper
 
 > [!WARNING]
-> **Use at your own risk.** In its default mode this tool automates your
-> logged-in LinkedIn account, which LinkedIn's User Agreement prohibits; your
-> account can be restricted or permanently banned. It sends applications in
-> your name and sends your career data to third-party AI providers. A
-> [**safe mode**](DISCLAIMER.md#safe-mode) that never touches your logged-in
-> account is being built. Read [DISCLAIMER.md](DISCLAIMER.md) before using it.
+> **Use at your own risk.** It sends applications in your name and sends your
+> career data to third-party AI providers. Its optional **full mode** also
+> automates your logged-in LinkedIn account, which LinkedIn's User Agreement
+> prohibits; your account can be restricted or permanently banned. The
+> sample configuration starts in [**safe mode**](DISCLAIMER.md#safe-mode),
+> which never does. Read [DISCLAIMER.md](DISCLAIMER.md) before using it.
 
-An automated agent that scrapes LinkedIn, scores each job against your CV, and
-— once you approve it — writes a tailored CV and cover letter and fills in the
-employer's application form.
+A job-search assistant: it collects job adverts from several sources, scores
+each against your CV, and, once you approve one, writes a tailored CV and
+cover letter and fills in the employer's application form.
+
+Jobs come from job-alert emails, Adzuna's job API, employers' own job feeds
+(Greenhouse, Lever, Ashby and others), and links or adverts you add yourself.
 
 Everything runs locally: an SQLite database, a Flask Kanban dashboard, and a
-Playwright browser using your own logged-in LinkedIn session.
+Playwright browser for the employers' forms.
 
 ## How a job moves through it
 
 | Stage | What happens |
 |---|---|
-| **Find** | `scraper.py` walks the searches in `search_criteria.md` on LinkedIn (full mode only) and stores anything new. LinkedIn's job-alert emails, Adzuna's job API, employers' own job feeds and links you collected add more, in either mode. A job seen on two of them is kept once. |
+| **Find** | Job-alert emails, Adzuna's job API, employers' own job feeds and the links or adverts you add bring new jobs in. A job seen in two of them is kept once. In full mode, `scraper.py` also runs the searches in `search_criteria.md` on LinkedIn. |
 | **Score** | `evaluate.py` rates each job against your dossier and `rules.md` on ten factors (role fit, seniority, experience, skills, industry, location, salary, language, employer, growth), each 0-100, in one model call, and computes the score from them: a weighted composite from 0 to 10, shown to two decimals (see [How a job is scored](#how-a-job-is-scored)). It also files the job under one of your search tracks. The location rules are applied in code (see [Where you will work](#where-you-will-work)). At or above `MIN_PASS_SCORE` it lands on **To Do**; below, on **Discarded**. Re-scoring never moves a job you approved or applied to. A job whose description could not be read within `SAFE_FETCH_MAX_AGE_DAYS` (14) is discarded unscored. |
 | **Approve** | You press **Approve** on the dashboard. *Only then* are documents written — nothing is generated for a job you will never send. |
 | **Apply** | **Apply Now** fills the employer's form and submits it; **Fill Now** does the same but stops at the submit button, leaving the form open in the browser for you (the card stays in Approved, tagged "Form filled"). Clicks are queued: a job clicked while another is being filled is picked up next, in a new tab of the same browser. At an employer's sign-in or registration page the job pauses with that page open: log in there, then press **Continue** on the card, and the filling carries on from where you are. Every step is screenshotted. LinkedIn **Easy Apply** is never automated — those jobs get a direct link for you to apply by hand. |
@@ -32,26 +35,26 @@ generate for everything on To Do the old way.
 
 `JOBSCRAPER_MODE` in `.env` chooses how new jobs are found:
 
-- **full** (the default) scrapes LinkedIn through a browser signed in to your
-  account. See [DISCLAIMER.md](DISCLAIMER.md) for why that is risky. With
-  `IMAP_*` set it also reads your LinkedIn job-alert emails, as safe mode does:
-  they bring jobs the scraper's searches miss.
-- **safe** never automates your logged-in account. It reads the **job-alert
-  emails** LinkedIn sends you over IMAP, from `IMAP_FOLDER` (a Gmail label
-  works: let a filter file them there), leaving them unread unless you set
-  `IMAP_MARK_READ=true`. Set up LinkedIn job alerts
-  for your searches (daily, by email), then fill in the `IMAP_*` settings.
-  Descriptions are then read from the public job pages, logged out, and the
-  jobs are scored as usual. The nightly email opens with a **Sources** section:
-  jobs per alert, alerts whose email hit LinkedIn's six-job limit, and whether
-  a fetcher was blocked. The **+** button works too: a pasted LinkedIn link
-  is stripped of its tracking and sign-in parameters and read logged out.
-  **Fill Now** and **Apply Now** work from the employer's own page, in a
-  separate browser (`employer_profile`) that is blocked from reaching LinkedIn.
-  LinkedIn does not show that page to a logged-out visitor, so for a job that
-  came from LinkedIn, open the posting yourself, follow its Apply button and
-  paste where it leads into the job's **Employer application link**. Jobs from
-  other sources (Adzuna, pasted employer pages) need nothing.
+- **safe**, what `.env.example` starts with, never automates your logged-in
+  account. Besides the other sources, it reads the **job-alert emails**
+  LinkedIn sends you over IMAP, from `IMAP_FOLDER` (a Gmail label works: let a
+  filter file them there), leaving them unread unless you set
+  `IMAP_MARK_READ=true`. Set up job alerts for your searches (daily, by
+  email), then fill in the `IMAP_*` settings. Descriptions are then read from
+  the public job pages, logged out, and the jobs are scored as usual. The
+  nightly email opens with a **Sources** section: jobs per alert, alerts whose
+  email hit the six-job limit, and whether a fetcher was blocked. The **+**
+  button works too: a pasted link is stripped of its tracking and sign-in
+  parameters and read logged out. **Fill Now** and **Apply Now** work from the
+  employer's own page, in a separate browser (`employer_profile`) that cannot
+  reach LinkedIn. A logged-out visitor is not shown where a LinkedIn posting's
+  Apply button leads, so for those jobs open the posting yourself, follow its
+  Apply button and paste where it leads into the job's **Employer application
+  link**. Jobs from other sources (Adzuna, employer feeds, pasted employer
+  pages) need nothing.
+- **full** also runs your searches on LinkedIn through a browser signed in to
+  your account, and starts applications from the posting. See
+  [DISCLAIMER.md](DISCLAIMER.md) for why that is risky.
 
 ### Setting up job alerts for safe mode
 
@@ -197,13 +200,13 @@ public pages instead.
    `LLM_PROVIDERS` sets the default provider and the fallback order) and `CVS_DIR`. Then copy
    `profile.example.yaml` to `CVS_DIR/profile.yaml` and fill in your answers.
 
-4. **Log in to LinkedIn once**:
+4. **Full mode only - sign in to LinkedIn once** (skip this in safe mode):
    ```bash
    python scraper.py
    ```
    A browser opens; sign in. The session is saved in `./chrome_profile` and
-   reused by every later run. If it expires, the scraper emails you and waits
-   five minutes for you to sign in again.
+   reused by every later run. If it expires, you get an email and the run
+   waits five minutes for you to sign in again.
 
 5. **Start the dashboard**:
    ```bash
@@ -284,15 +287,16 @@ will search for.
 
 ## Scheduling
 
-Run it on a residential connection — LinkedIn is aggressive about datacentre IPs.
+Run it on your own machine: several job sites refuse requests from datacentre
+addresses, so a copy on a hosted server reads fewer descriptions.
 On macOS use a launchd agent for `main.py` (this repo uses
 `com.example.jobscraper.plist` as the template); on Linux, cron or a systemd timer.
 
 ## Command line
 
 ```bash
-python main.py                    # scrape, score, email the summary
-python main.py --no-scrape        # score only
+python main.py                    # collect new jobs, score, email the summary
+python main.py --no-scrape        # score only, no new jobs
 python main.py --gen              # also generate for everything on To Do
 python applier.py --limit 5       # fill approved applications, without sending
 python applier.py --submit        # fill and submit

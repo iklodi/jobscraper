@@ -1,10 +1,12 @@
 """Full mode or safe mode, and the one door to the logged-in LinkedIn session.
 
-JOBSCRAPER_MODE=full  (default) scrapes and applies through a browser signed in
-                      to the candidate's LinkedIn account.
-JOBSCRAPER_MODE=safe  never automates that account. New jobs come from
-                      LinkedIn's job-alert emails and descriptions from public
-                      job pages. See DISCLAIMER.md and issue #20.
+JOBSCRAPER_MODE=safe  never automates the candidate's LinkedIn account. New
+                      jobs come from job-alert emails and the other sources,
+                      descriptions from public job pages. .env.example starts
+                      here. See DISCLAIMER.md and issue #20.
+JOBSCRAPER_MODE=full  (when unset) also runs the searches on LinkedIn and
+                      starts applications there, through a browser signed in
+                      to that account.
 
 Every use of the persistent profile goes through open_linkedin_session(), and
 in safe mode that raises. A code path that forgets to check the mode therefore

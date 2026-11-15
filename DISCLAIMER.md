@@ -5,10 +5,10 @@ entirely **at your own risk**. The authors accept no liability for anything
 that happens to your accounts, your applications, your data or your job search
 as a result of running it.
 
-## Your LinkedIn account is at risk
+## Full mode puts your LinkedIn account at risk
 
 LinkedIn's User Agreement prohibits accessing the service with bots, scrapers
-or other automated means, and copying data from it. In its default **full
+or other automated means, and copying data from it. In **full
 mode**, this tool does exactly that: it drives a browser signed in to *your*
 LinkedIn account to run searches and read job postings.
 
@@ -16,27 +16,42 @@ LinkedIn enforces this against the account. Consequences range from security
 checkpoints and CAPTCHAs to temporary restriction and **permanent suspension**
 — which would take your professional network with it. LinkedIn does not
 distinguish a tool that helps you apply for jobs from one that harvests data.
-Keeping volumes low reduces the chance of being flagged. It does not remove it.
+Using full mode rarely does not make it allowed.
+
+If you use full mode anyway, keep what it does on your account to a minimum:
+
+- **As few search keywords and locations as possible**, and each as focused
+  as possible. Every keyword in `search_criteria.md` is searched in every one
+  of its locations, so five keywords in four regions are twenty searches a
+  night. A precise job title in the cities you would actually work in yields
+  a short list; a broad term ("Manager") across a whole country yields
+  hundreds of postings, each new one opened through your account.
+- **One results page per search** (`LINKEDIN_SEARCH_PAGES=1`, the default).
+  Each extra page is another search on your account.
+- **Let the other sources do the rest.** Job-alert emails, Adzuna and
+  employers' own job feeds bring many jobs without touching your account.
+
+This lowers how much the tool does on your account. It does not make it
+permitted, and it does not remove the risk.
 
 This project is not affiliated with, endorsed by or connected to LinkedIn, or to
 any employer or applicant-tracking system it interacts with.
 
 ## Safe mode
 
-For this reason the tool is gaining a **safe mode**
+For this reason the sample configuration starts in **safe mode**
 (`JOBSCRAPER_MODE=safe`). In safe mode it never automates your logged-in
-account. New jobs come from the **job-alert emails LinkedIn sends you**, and
-job descriptions are read from public job pages with no session attached. See
-the [safe-mode issues](https://github.com/iklodi/jobscraper/issues?q=label%3Asafe-mode)
-for what is finished and what is still being built. Applications are filled in
+account. New jobs come from job-alert emails, Adzuna's job API, employers'
+own job feeds and the adverts you add, and job descriptions are read from
+public job pages with no session attached. Applications are filled in
 a separate browser that is blocked from reaching LinkedIn, starting from the
 employer's own page - which, for a job that came from LinkedIn, you paste in
 yourself.
 
 LinkedIn **Easy Apply is never automated** in either mode.
 
-Safe mode lowers the risk to your account. It does not make scraping public
-pages permitted everywhere, and it does not change your responsibility for how
+Safe mode lowers the risk to your account. It does not make reading public
+pages automatically permitted everywhere, and it does not change your responsibility for how
 you use the tool.
 
 ## Applications are sent in your name

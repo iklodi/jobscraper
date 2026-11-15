@@ -1,7 +1,8 @@
 # AI Job Application Pipeline — notes for agents and maintainers
 
-End-to-end automation for a job search: scrape LinkedIn, score each advert
-against a candidate profile, write tailored documents for the jobs the
+End-to-end automation for a job search: collect adverts from several sources
+(job-alert emails, Adzuna, employers' job feeds, adverts the candidate adds,
+and in full mode LinkedIn searches), score each against a candidate profile, write tailored documents for the jobs the
 candidate approves, fill in the employer's form, and track it all on a local
 Kanban board. State lives in SQLite (`jobs.db`, WAL mode). Setup and day-to-day
 use are in [README.md](README.md); this file is how it works and what not to break.
@@ -146,7 +147,7 @@ still waiting, or approved when the advert was already applied to through
 another copy, moves to Rejected with "Duplicate of #id".
 
 ### `main.py` — the nightly controller
-Full mode scrapes LinkedIn; safe mode does not. Both then read the job-alert
+Full mode also runs the LinkedIn searches; safe mode does not. Both then read the job-alert
 emails (when IMAP is configured), fetch descriptions logged out and retire
 the ones that never came (`expire_stale`), run the Adzuna searches and the
 employer feeds, read the queued links, sweep duplicates, read LinkedIn's

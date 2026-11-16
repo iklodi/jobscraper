@@ -100,7 +100,7 @@ def get_jobs():
     conn = get_db_connection()
     jobs = conn.execute(_job_select(CARD_COLUMNS) + '''
         WHERE j.status NOT IN ('rejected', 'scored')
-           OR j.created_at >= datetime('now', ?)
+           OR COALESCE(h.last, j.created_at) >= datetime('now', 'localtime', ?)
         ORDER BY updated_at DESC
     ''', (f'-{REJECTED_BOARD_DAYS} days',)).fetchall()
     conn.close()

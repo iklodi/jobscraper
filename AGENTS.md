@@ -407,7 +407,7 @@ what the next run will search for.
 | Status | Meaning |
 |---|---|
 | `new` | Scraped, not yet scored. |
-| `scored` | Below the bar. Shown on Discarded for `REJECTED_BOARD_DAYS`, then hidden — the row stays, so the scraper still recognises the job. |
+| `scored` | Below the bar. Shown on Discarded for `REJECTED_BOARD_DAYS` after its last change (job_history, else `created_at`), then hidden — the row stays, so the scraper still recognises the job. |
 | `rejected` | Discarded: by hand, by the same-company comparison, as a duplicate, or never fetched. Same board rule. Shown as "Discarded". |
 | `to_apply` | At or above the bar. (`generated` is the same column, with documents.) |
 | `approved` | Approved by hand; documents are written on this transition. |

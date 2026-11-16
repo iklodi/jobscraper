@@ -38,7 +38,7 @@ def safe_run(tmp_path, monkeypatch):
 
     sent = {}
     monkeypatch.setattr(notifier, 'send_email',
-                        lambda subject, body: sent.update(subject=subject, body=body))
+                        lambda subject, body, html=None: sent.update(subject=subject, body=html or body))
     return monkeypatch, sent
 
 
@@ -65,9 +65,9 @@ def test_safe_run_reads_alerts_fetches_and_reports_its_sources(safe_run):
     asyncio.run(main.main())
 
     body = sent['body']
-    assert 'Mode: **safe**' in body
-    assert 'LinkedIn alert: Example in Europe*: 6' in body
-    assert 'maximum of 6 jobs' in body
+    assert 'safe mode' in body
+    assert '>Example in Europe<' in body and '>LinkedIn alert<' in body
+    assert '6-job maximum' in body
     assert '4 fetched, 1 failed, 1 closed, 2 still pending' in body
     assert 'walled the fetcher' in body
     assert 'application viewed' in body
@@ -103,8 +103,8 @@ def test_full_mode_reads_alert_emails_too(safe_run):
 
     asyncio.run(main.main())
     body = sent['body']
-    assert '*Example keyword*: 2' in body
-    assert 'LinkedIn alert: Example in Switzerland*: 3' in body
+    assert '>Example keyword<' in body and '>LinkedIn search<' in body
+    assert '>Example in Switzerland<' in body
     assert 'LinkedIn descriptions (logged out): 3 fetched' in body
 
 

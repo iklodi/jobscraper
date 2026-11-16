@@ -30,7 +30,7 @@ async def main():
     
     start_time = time.time()
     keyword_stats = {}
-    eval_stats = {'score_counts': {}, 'recent_backlog': []}
+    eval_stats = {'score_counts': {}, 'recent_backlog': [], 'near_misses': []}
     
     skip_scrape = '--no-scrape' in sys.argv
     run_started = datetime.datetime.now().isoformat(sep=' ', timespec='seconds')
@@ -219,7 +219,7 @@ async def main():
         print(f"Error fetching status counts: {e}")
         
     notifier.send_email_summary(duration_str, keyword_stats, eval_stats, status_counts,
-                                source_notes=source_notes)
+                                source_notes=source_notes, run_started=run_started)
     progress_tracker.clear_status()
 
 if __name__ == '__main__':

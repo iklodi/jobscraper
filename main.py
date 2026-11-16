@@ -20,6 +20,7 @@ import public_jobs
 import declines
 import link_queue
 import adzuna
+import search_optimizer
 import ats_feeds
 import dedupe
 import outcomes
@@ -30,7 +31,7 @@ async def main():
     
     start_time = time.time()
     keyword_stats = {}
-    eval_stats = {'score_counts': {}, 'recent_backlog': [], 'near_misses': []}
+    eval_stats = {'score_counts': {}, 'recent_backlog': [], 'near_misses': [], 'scores': []}
     
     skip_scrape = '--no-scrape' in sys.argv
     run_started = datetime.datetime.now().isoformat(sep=' ', timespec='seconds')
@@ -38,6 +39,21 @@ async def main():
     # summary email - a walled fetcher or a capped alert is otherwise invisible.
     source_notes = [f"Mode: **{mode.current_mode()}**"]
     print(f"=== Mode: {mode.current_mode()} ===")
+
+    # The search optimiser (SEARCH_OPTIMIZER): every run's grand average is
+    # recorded, and the term changes decided at the end of the last run are
+    # written to search_criteria.md now, before any source reads it.
+    search_run = None
+    try:
+        search_run = search_optimizer.start_run(run_started)
+        applied = search_optimizer.apply_pending(search_run)
+        if applied:
+            line = ', '.join(f"{'+' if c['action'] == 'add' else '-'}{c['term']}" for c in applied)
+            print(f"Search terms changed by the optimiser: {line}")
+            source_notes.append(f"Search terms changed by the optimiser for this run: {line}")
+    except Exception as e:
+        print(f"Search optimiser failed to start: {e}")
+        source_notes.append(f"⚠️ Search optimiser failed to start: {e}")
 
     if mode.safe_mode():
         # Safe mode never browses LinkedIn on the candidate's account: its
@@ -218,8 +234,17 @@ async def main():
         status_counts = {}
         print(f"Error fetching status counts: {e}")
         
+    optimizer_report = None
+    if search_run:
+        try:
+            optimizer_report = search_optimizer.finish_run(search_run, eval_stats)
+        except Exception as e:
+            print(f"Search optimiser failed: {e}")
+            source_notes.append(f"⚠️ Search optimiser failed: {e}")
+
     notifier.send_email_summary(duration_str, keyword_stats, eval_stats, status_counts,
-                                source_notes=source_notes, run_started=run_started)
+                                source_notes=source_notes, run_started=run_started,
+                                optimizer=optimizer_report)
     progress_tracker.clear_status()
 
 if __name__ == '__main__':

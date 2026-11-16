@@ -140,6 +140,58 @@ def init_db():
             processed_at TIMESTAMP
         )
     ''')
+    # The search optimiser (search_optimizer.py): every run's grand average,
+    # each search term's history and the changes made to the terms.
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS search_runs (
+            run_id INTEGER PRIMARY KEY AUTOINCREMENT,
+            started_at TIMESTAMP,
+            finished_at TIMESTAMP,
+            grand_avg REAL,
+            jobs_scored INTEGER,
+            terms_active INTEGER,
+            state TEXT,
+            note TEXT
+        )
+    ''')
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS search_terms (
+            term_key TEXT PRIMARY KEY,
+            term TEXT,
+            locations TEXT,
+            status TEXT,
+            origin TEXT,
+            added_at TIMESTAMP,
+            removed_at TIMESTAMP,
+            removed_reason TEXT
+        )
+    ''')
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS search_term_stats (
+            run_id INTEGER,
+            term_key TEXT,
+            jobs_in_run INTEGER,
+            run_avg REAL,
+            window_jobs INTEGER,
+            quality REAL,
+            hits INTEGER,
+            decision TEXT,
+            PRIMARY KEY (run_id, term_key)
+        )
+    ''')
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS search_term_changes (
+            change_id INTEGER PRIMARY KEY AUTOINCREMENT,
+            proposed_run INTEGER,
+            action TEXT,
+            term TEXT,
+            locations TEXT,
+            reason TEXT,
+            status TEXT,
+            applied_run INTEGER,
+            applied_at TIMESTAMP
+        )
+    ''')
     # Employers' decline emails already read from DECLINE_FOLDER (declines.py).
     cursor.execute('''
         CREATE TABLE IF NOT EXISTS decline_emails (
@@ -205,6 +257,13 @@ def get_apply_target(job_id):
 def set_apply_url(job_id, url):
     conn = get_connection()
     conn.execute('UPDATE jobs SET apply_url = ? WHERE job_id = ?', (url or None, job_id))
+    conn.commit()
+    conn.close()
+
+
+def set_job_source(job_id, source):
+    conn = get_connection()
+    conn.execute('UPDATE jobs SET source = ? WHERE job_id = ?', (source, job_id))
     conn.commit()
     conn.close()
 

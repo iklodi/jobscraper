@@ -135,6 +135,28 @@ employer's form, and a posting under 200 characters is not stored.
 SmartRecruiters' listing has no description, so each new match costs one detail
 call. A broken feed is reported in the summary, never fatal.
 
+### `search_optimizer.py` — tuning the search terms between runs
+`main.py` opens a `search_runs` row at the start (`start_run`), writes the
+changes decided last run into `search_criteria.md` (`apply_pending`, keeping a
+.bak) before any source reads it, and at the end records the run's **grand
+average** (mean of `eval_stats['scores']`) and, with `SEARCH_OPTIMIZER` on,
+decides the next changes (`finish_run`). Terms stay in the file - the
+dashboard edits it and every source reads it; the database keeps the history
+(`search_terms`, `search_term_stats`, `search_term_changes`). Jobs are tied to
+terms by their `source` (`search:` - the scraper records it -, `adzuna:`,
+`job-room:`, and LinkedIn alerts named "<term> in <place>"). A term's quality
+is its time-weighted mean score shrunk towards the window average; it is
+dropped only below the threshold on enough jobs **and** with no job at the
+pass mark lately (broad terms with low means find many of the best jobs), or
+after `SEARCH_OPT_DEAD_DAYS` watched without a job. Additions come from
+`llm.chat_json(task='writing')`, checked against current and recently removed
+terms and the known places. After each applied set it waits
+`SEARCH_OPT_SETTLE_RUNS` runs and measures the gain in grand average; enough
+marginal sets in a row make the state `optimal` (no more suggestions) until
+the average drifts down. `"  # keep"` after a term pins it (the scraper's
+parser ignores the comment). `python search_optimizer.py` prints each term's
+standing without changing anything.
+
 ### `dedupe.py`
 `already_listed(title, company)`: the cross-source duplicate check every source
 uses before inserting - Adzuna, the employer feeds, the alerts and the

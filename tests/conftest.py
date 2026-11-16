@@ -20,3 +20,10 @@ def _no_background_state_between_tests():
     if applier is not None and hasattr(applier, 'APPLYING'):
         applier.APPLYING.clear()
         getattr(applier, 'WAITING_LOGIN', {}).clear()
+
+
+@pytest.fixture(autouse=True)
+def _no_real_mailbox(monkeypatch):
+    """No test switches on a service from the candidate's .env."""
+    # Nor the search optimiser, which would ask a model for new terms.
+    monkeypatch.delenv('SEARCH_OPTIMIZER', raising=False)

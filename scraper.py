@@ -125,7 +125,8 @@ def get_search_criteria():
         elif line.startswith('#'):
             continue                      # a comment inside a section
         elif line.startswith('- ') and current_section == 'keywords':
-            entry = line[2:].strip()
+            # "- Term @ Place  # keep": a comment after " # " is not searched.
+            entry = line[2:].split(' # ', 1)[0].strip()
             if ' @ ' in entry:
                 kw, where = entry.split(' @ ', 1)
                 keywords.append((kw.strip(),
@@ -319,6 +320,9 @@ async def run_scraper():
 
                                     added = db.add_job(job_id, title, company, job_location.strip(), description, link, info['promoted'])
                                     if added:
+                                        # Which search found it: the search
+                                        # optimiser scores each term by its jobs.
+                                        db.set_job_source(job_id, f'search: {keyword}')
                                         new_jobs_count += 1
                                         session_total_added += 1
                                         print(f"[{session_total_added}] Added new job ({job_id}): {title} at {company}")

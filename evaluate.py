@@ -416,7 +416,7 @@ def run_evaluation():
     previous_applications = get_previous_applications()
     rules_text = get_evaluation_rules()
     
-    eval_stats = {'score_counts': {}, 'recent_backlog': [], 'near_misses': []}
+    eval_stats = {'score_counts': {}, 'recent_backlog': [], 'near_misses': [], 'scores': []}
 
     total_jobs = len(unscored_jobs)
     for idx, job in enumerate(unscored_jobs, 1):
@@ -479,6 +479,7 @@ def run_evaluation():
             # existing one is not announced in the summary as a new match.
             bucket = max(1, min(10, int(score)))        # the summary counts whole points
             eval_stats['score_counts'][bucket] = eval_stats['score_counts'].get(bucket, 0) + 1
+            eval_stats['scores'].append((job_id, score))      # the run's grand average
             entry = {'job_id': job_id, 'title': title, 'company': company, 'score': score}
             if score >= min_pass_score():
                 eval_stats['recent_backlog'].append(entry)

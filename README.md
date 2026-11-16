@@ -181,6 +181,25 @@ that is gone (404/410) is closed; one a site refuses is tried again on later
 runs, then discarded after 14 days. LinkedIn links are read from LinkedIn's
 public pages instead.
 
+## Search terms that tune themselves
+
+Set `SEARCH_OPTIMIZER=1` and the search terms in `search_criteria.md` are
+reviewed after every run. Each run's **grand average** - the mean of every
+score it gave - opens the summary email, with its change since the last run.
+Each term is judged by the jobs it found: a term whose jobs score poorly, and
+that has found nothing at the pass mark lately, is dropped; one that has found
+nothing at all for three weeks too. When fewer than `SEARCH_OPT_MIN_TERMS`
+(20) would remain, the writing model suggests new terms from the titles of
+your best-scoring jobs. Every change, with its reason, is listed at the end
+of the email and written to the file at the start of the next run, so you
+can still edit the file in between. End a line with `  # keep` to pin a term.
+
+It stops on its own: after each set of changes it waits a few runs and
+measures what the grand average gained, and once changes keep gaining less
+than `SEARCH_OPT_MIN_GAIN` the terms are considered optimal and nothing more
+is suggested, unless the average later falls. LinkedIn job alerts are not
+changed for you. `python search_optimizer.py` shows every term's standing.
+
 ## Setup
 
 1. **Prerequisites**: Python 3.14+, Git, LibreOffice.

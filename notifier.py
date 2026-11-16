@@ -252,7 +252,70 @@ def _score_rows(score_counts, pass_mark, near_mark):
     return rows
 
 
-def format_summary(duration, keyword_stats, eval_stats, status_counts, source_notes=None, run_started=None):
+def grand_average_line(optimizer):
+    """(text, html) of the opening statement: this run's grand average and
+    its change since the last run; None without one."""
+    if not optimizer or optimizer.get('grand_avg') is None:
+        return None
+    grand, previous = optimizer['grand_avg'], optimizer.get('previous')
+    jobs = optimizer.get('jobs_scored') or 0
+    if previous is None:
+        change_t, change_h = 'the first run recorded', f'<span style="color:{MUTED};">the first run recorded</span>'
+    else:
+        delta = grand - previous
+        colour = PASS_COLOUR if delta > 0.005 else '#dc2626' if delta < -0.005 else MUTED
+        arrow = '▲' if delta > 0.005 else '▼' if delta < -0.005 else '='
+        change_t = f'{delta:+.2f} since the last run ({previous:.2f})'
+        change_h = (f'<span style="color:{colour};font-weight:600;">{arrow} {delta:+.2f}</span> '
+                    f'<span style="color:{MUTED};">since the last run ({previous:.2f})</span>')
+    text = f'Grand average of this run: {grand:.2f} over {jobs} jobs scored, {change_t}.'
+    html_line = (f'Grand average of this run: <b style="font-size:20px;">{grand:.2f}</b> '
+                 f'<span style="color:{MUTED};">over {jobs} jobs scored</span>, {change_h}')
+    return text, html_line
+
+
+def optimizer_state_text(optimizer):
+    from search_optimizer import STATES
+    state = optimizer.get('state') or ''
+    if state == 'changes':
+        text = (f"{len(optimizer['changes'])} change(s) will be applied at the start of the next run "
+                f"(edit search_criteria.md before then to override; a line ending in '# keep' is never dropped).")
+    else:
+        text = STATES.get(state, state)
+    if optimizer.get('note'):
+        text += f" ({optimizer['note']})"
+    if optimizer.get('threshold') is not None:
+        text += (f" {optimizer.get('terms', 0)} terms; drop threshold {optimizer['threshold']:.2f} "
+                 f"(window average {optimizer.get('window_avg', 0):.2f}).")
+    return text
+
+
+def optimizer_html(optimizer):
+    parts = []
+    changes = optimizer.get('changes') or []
+    if changes:
+        rows = []
+        for c in changes:
+            add = c['action'] == 'add'
+            badge = (f'<b style="color:{PASS_COLOUR if add else "#dc2626"};">{"Add" if add else "Drop"}</b>')
+            where = ' / '.join(c.get('locations') or []) or 'default locations'
+            rows.append([badge, f'<b>{_esc(c["term"])}</b><br><span style="color:{MUTED};font-size:12px;">'
+                                f'{_esc(where)}</span>', _esc(c['reason'])])
+        parts.append(_table(['', 'Term', 'Why'], rows))
+        if any(c['action'] == 'drop' for c in changes):
+            parts.append(f'<p style="color:{MUTED};font-size:13px;">LinkedIn job alerts are not changed '
+                         f'automatically: remove the alerts for dropped terms by hand.</p>')
+    applied = optimizer.get('applied') or []
+    if applied:
+        parts.append(f'<p style="font-size:13px;">Applied in this run: '
+                     + _esc(', '.join(f"{'+' if c['action'] == 'add' else '−'}{c['term']}" for c in applied))
+                     + '</p>')
+    parts.append(f'<p style="font-size:13px;color:#374151;">{_esc(optimizer_state_text(optimizer))}</p>')
+    return '\n'.join(parts)
+
+
+def format_summary(duration, keyword_stats, eval_stats, status_counts, source_notes=None, run_started=None,
+                   optimizer=None):
     """(plain text, HTML) of the nightly summary: the results first - scores,
     the new jobs on To Do and the near misses - then where the jobs came
     from, the board, and the run's notes and warnings."""
@@ -279,6 +342,9 @@ def format_summary(duration, keyword_stats, eval_stats, status_counts, source_no
 
     h = [f'<div style="{FONT}color:#111827;max-width:760px;font-size:14px;line-height:1.45;">']
     h.append(f'<h1 style="font-size:21px;margin:0 0 4px;">Job search summary</h1>')
+    headline = grand_average_line(optimizer)
+    if headline:
+        h.append(f'<p style="font-size:16px;margin:6px 0 4px;">{headline[1]}</p>')
     h.append(_kpis([('new jobs', new_total, '#111827'), ('scored', evaluated, '#111827'),
                     (f'new on To Do', len(todo), PASS_COLOUR),
                     ('worth a look', len(eval_stats.get('near_misses') or []), NEAR_COLOUR)]
@@ -344,12 +410,16 @@ def format_summary(duration, keyword_stats, eval_stats, status_counts, source_no
         items += [f'<li style="margin:3px 0;color:#374151;">{_md_inline(n)}</li>' for n in infos]
         h.append(f'<ul style="padding-left:18px;margin:4px 0;font-size:13px;">{"".join(items)}</ul>')
 
+    if optimizer and optimizer.get('enabled'):
+        h.append(_h2('Search terms for the next run'))
+        h.append(optimizer_html(optimizer))
+
     h.append(f'<p style="margin-top:24px;font-size:13px;color:{MUTED};">'
              f'{_esc(duration)}{" · " + _esc(mode) + " mode" if mode else ""} · {_dashboard_html("", "Open the dashboard")}</p>')
     h.append('</div>')
 
     # Plain text, for clients that show no HTML.
-    t = ['Job search summary', '',
+    t = ['Job search summary', ''] + ([grand_average_line(optimizer)[0], ''] if grand_average_line(optimizer) else []) + [
          f'{new_total} new jobs, {evaluated} scored, {len(todo)} new on To Do, '
          f'{len(eval_stats.get("near_misses") or [])} worth a look.', '']
     if evaluated:
@@ -372,6 +442,11 @@ def format_summary(duration, keyword_stats, eval_stats, status_counts, source_no
     if warnings or infos:
         t.append('Run notes:')
         t += [f'  - {re.sub(r"[*]", "", n)}' for n in warnings + infos]
+        t.append('')
+    if optimizer and optimizer.get('enabled'):
+        t.append('Search terms for the next run:')
+        t += [f"  {'+' if c['action'] == 'add' else '-'} {c['term']}: {c['reason']}" for c in optimizer.get('changes') or []]
+        t.append('  ' + optimizer_state_text(optimizer))
         t.append('')
     t.append(f'{duration} · {dashboard_url()}/')
     return '\n'.join(t), '\n'.join(h)
@@ -431,8 +506,8 @@ def send_email(subject, md_body, html_body=None):
 
 
 def send_email_summary(duration, keyword_stats, eval_stats, status_counts, source_notes=None,
-                       run_started=None):
+                       run_started=None, optimizer=None):
     text, html_body = format_summary(duration, keyword_stats, eval_stats, status_counts, source_notes,
-                                     run_started=run_started)
+                                     run_started=run_started, optimizer=optimizer)
     print("\n" + text + "\n")
     send_email('AI Job Scraper - Daily Summary', text, html_body)

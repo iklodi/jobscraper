@@ -13,8 +13,9 @@ import db
 
 # Boards that re-list other employers' adverts under their own name. Job-Room
 # is the Swiss public employment service's portal; much of what it lists is
-# also on Adzuna under the real employer.
-RELISTERS = {'job room'}
+# also on Adzuna under the real employer, and what jobup.ch, jobs.ch and
+# JobScout24 pass on to it keeps the board's name as the company.
+RELISTERS = {'job room', 'jobup', 'jobup ch', 'jobs ch', 'jobscout24', 'jobscout24 ch'}
 
 # Parts of a title that vary between copies of one advert: gender markers
 # ("(m/w/d)", "all genders"), workload ("80 - 100 %") and anything in brackets.

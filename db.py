@@ -140,6 +140,18 @@ def init_db():
             processed_at TIMESTAMP
         )
     ''')
+    # Employers' own job-alert emails already read (employer_alerts.py).
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS employer_alert_emails (
+            message_id TEXT PRIMARY KEY,
+            received_at TIMESTAMP,
+            employer TEXT,
+            system TEXT,
+            jobs_listed INTEGER,
+            jobs_added INTEGER,
+            processed_at TIMESTAMP
+        )
+    ''')
     # The search optimiser (search_optimizer.py): every run's grand average,
     # each search term's history and the changes made to the terms.
     cursor.execute('''

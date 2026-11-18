@@ -108,6 +108,33 @@ def get_jobs():
     return jsonify([_run_flags(dict(job), queued, applying, paused) for job in jobs])
 
 
+@app.route('/api/search', methods=['GET'])
+def search_board():
+    """The search box: the jobs matching ?q= and the filters (search.py),
+    as cards, each with what matched. Hidden Discarded jobs only with
+    archived=1."""
+    import search
+    result = search.search(request.args.get('q', ''), search.read_filters(request.args),
+                           hidden_days=REJECTED_BOARD_DAYS)
+    ids = [job_id for job_id, _ in result['ids']]
+    rows = {}
+    conn = get_db_connection()
+    for start in range(0, len(ids), 500):
+        chunk = ids[start:start + 500]
+        marks = ','.join('?' * len(chunk))
+        for row in conn.execute(_job_select(CARD_COLUMNS) + f' WHERE j.job_id IN ({marks})', chunk):
+            rows[row['job_id']] = dict(row)
+    conn.close()
+    queued, applying, paused = queued_for_apply(), applying_now(), waiting_login()
+    jobs = []
+    for job_id, match in result['ids']:
+        if job_id in rows:
+            job = _run_flags(rows[job_id], queued, applying, paused)
+            job['match'] = match
+            jobs.append(job)
+    return jsonify({'jobs': jobs, 'total': result['total'], 'notes': result['notes']})
+
+
 def job_detail(job_id):
     """One job whole, for the detail view: the card's fields plus the advert,
     the reasoning, notes, factors, history and files. None if unknown."""
@@ -208,8 +235,8 @@ def bg_bulk_reevaluate(jobs):
 
 @app.route('/api/jobs/bulk', methods=['POST'])
 def bulk_action():
-    """The board's selection menu: move the selected jobs to one status, or
-    re-evaluate them. Jobs a background run holds are skipped and counted."""
+    """The board's selection menu: move the selected jobs to one status,
+    re-evaluate them, or rewrite their documents. Jobs a background run holds are skipped and counted."""
     import datetime
     data = request.json or {}
     job_ids = [str(j) for j in data.get('job_ids') or []]
@@ -218,7 +245,7 @@ def bulk_action():
     notes = (data.get('notes') or '').strip() or None
     if not job_ids:
         return jsonify({'error': 'No jobs selected'}), 400
-    if action not in ('status', 'reevaluate'):
+    if action not in ('status', 'reevaluate', 'regenerate'):
         return jsonify({'error': f'Unknown action: {action}'}), 400
     if action == 'status' and new_status not in BULK_STATUSES:
         return jsonify({'error': f'Cannot move jobs to {new_status}'}), 400
@@ -238,6 +265,16 @@ def bulk_action():
         if ready:
             threading.Thread(target=bg_bulk_reevaluate, args=(ready,)).start()
         return jsonify({'status': 'ok', 'moved': len(ready), 'skipped': skipped})
+
+    if action == 'regenerate':
+        # Rewrite the documents in the advert's language, one job after another;
+        # the status stays where it is, as with Regenerate in the detail view.
+        conn.close()
+        ids = [job_id for job_id, _ in ready]
+        if ids:
+            mark_writing(ids)
+            threading.Thread(target=bg_bulk_generate, args=(ids,)).start()
+        return jsonify({'status': 'ok', 'moved': 0, 'skipped': skipped, 'generating': ids})
 
     now = datetime.datetime.now()
     to_generate = []
@@ -780,7 +817,10 @@ def add_job_from_url_status():
 SETTINGS_FILES = {
     'search_criteria': 'search_criteria.md',
     'rules': 'rules.md',
+    'listing_pages': 'listing_pages.txt',
 }
+# Files that may be saved empty (a watch list with nothing on it).
+SETTINGS_MAY_BE_EMPTY = {'listing_pages'}
 
 @app.route('/api/settings', methods=['GET'])
 def get_settings():
@@ -823,7 +863,7 @@ def save_settings():
         if key not in data:
             continue
         content = data[key]
-        if not isinstance(content, str) or not content.strip():
+        if not isinstance(content, str) or (not content.strip() and key not in SETTINGS_MAY_BE_EMPTY):
             return jsonify({'error': f'{filename} would be empty - not saving.'}), 400
         path = os.path.join(CVS_DIR, filename)
         try:
@@ -879,7 +919,14 @@ def pull_updates():
 import db
 
 if __name__ == '__main__':
+    # dashboard.log is a file, so print() is block-buffered: a run's output
+    # (an applier refusing to start, say) would reach it minutes late or never.
+    sys.stdout.reconfigure(line_buffering=True)
     db.init_db()
+    # Build the search index now, not on the first search (about a second).
+    import search
+    import threading
+    threading.Thread(target=search.warm, daemon=True).start()
     # Debug off by default: under launchd the reloader spawns a second process
     # that fights for the port. Set FLASK_DEBUG=1 for local development.
     debug = os.environ.get('FLASK_DEBUG', '').lower() in ('1', 'true', 'yes')

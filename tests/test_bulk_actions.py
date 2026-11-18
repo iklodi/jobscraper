@@ -56,6 +56,14 @@ def test_reevaluate_keeps_each_prior_status(board):
     assert statuses()['1'] == 'evaluating'
 
 
+def test_regenerate_rewrites_documents_without_moving_the_jobs(board):
+    client, started = board
+    res = client.post('/api/jobs/bulk', json={'job_ids': ['1', '3', '4'], 'action': 'regenerate'})
+    assert res.get_json() == {'status': 'ok', 'moved': 0, 'skipped': 1, 'generating': ['1', '4']}
+    assert started == [('generate', ['1', '4'])]
+    assert statuses() == {'1': 'to_apply', '2': 'to_apply', '3': 'generating', '4': 'failed'}
+
+
 @pytest.mark.parametrize('body', [
     {'job_ids': [], 'action': 'status', 'status': 'rejected'},
     {'job_ids': ['1'], 'action': 'delete'},

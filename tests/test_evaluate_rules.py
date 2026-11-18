@@ -223,3 +223,25 @@ def test_the_prompts_example_answer_uses_the_candidates_own_settings(monkeypatch
     template = evaluate.load_prompt('eval_prompt.txt')
     for placeholder in facts:
         assert placeholder in template
+
+
+def test_applications_at_a_company_the_advert_names_are_listed():
+    """A board posts under its own name and the copy may be in another
+    language: the application at the employer the advert names still counts."""
+    previous = [('Example SA', 'Enterprise Architect (M/F)'), ('Other AG', 'Architect')]
+    advert = "Nous recherchons un Architecte d'entreprise pour Example SA à Lausanne."
+    assert evaluate.applications_at('Jobup', previous, advert) == ['Example SA - Enterprise Architect (M/F)']
+    assert evaluate.applications_at('Jobup', previous, 'Un poste à Lausanne.') == ['(none at this company)']
+
+
+def test_nationals_only_adverts_score_1():
+    marked = [('Vice President Enterprise Architect (UAEN)', ''), ('Head of IT - UAE National', ''),
+              ('Architect - Emirati', ''), ('Saudi National - Data Lead', ''),
+              ('Enterprise Architect', 'This role is open to UAE Nationals only.'),
+              ('Enterprise Architect', 'Restricted to Emiratis.')]
+    assert all(evaluate.nationals_only(t, d) for t, d in marked)
+    ordinary = [('UAE Enterprise Architect', 'Support Emiratisation and work with Emirati colleagues.'),
+                ('Enterprise Architect', 'Our Saudi national transformation strategy.')]
+    assert not any(evaluate.nationals_only(t, d) for t, d in ordinary)
+    result = evaluate.rule_out({'score': 8.2, 'reasoning': 'Strong fit.'}, evaluate.NATIONALS_ONLY_REASON)
+    assert result['score'] == 1.0 and result['reasoning'] == 'Nationals only. Strong fit.'

@@ -72,7 +72,7 @@ To score jobs and write documents, the tool sends your career dossier, your CV
 text, your profile answers and job descriptions to **the AI providers you
 configure**: Infomaniak, Anthropic (Claude), Google (Gemini) or Groq. Their own terms and privacy
 policies apply. If you configure Adzuna, your search keywords and locations are
-sent to its API, and its terms apply to the jobs it returns. Employer job feeds
+sent to its API, and its terms apply to the jobs it returns. If you enable Job-Room (`JOBROOM_ENABLED`, only with SECO's permission), your search keywords are sent to its job service. Employer job feeds
 (`companies.yaml`) are read anonymously; nothing about you is sent to them,
 and neither is anything to the sites of job links you queue. If you set
 `DECLINE_FOLDER`, the text of the emails you file there is sent to Infomaniak

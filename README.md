@@ -12,8 +12,10 @@ A job-search assistant: it collects job adverts from several sources, scores
 each against your CV, and, once you approve one, writes a tailored CV and
 cover letter and fills in the employer's application form.
 
-Jobs come from job-alert emails, Adzuna's job API, employers' own job feeds
-(Greenhouse, Lever, Ashby and others), and links or adverts you add yourself.
+Jobs come from job-alert emails (LinkedIn's, and employers' own from their
+careers sites), Adzuna's job API, employers' own job feeds (Greenhouse, Lever,
+Ashby and others), employers' listing pages you watch, and links or adverts you
+add yourself.
 
 Everything runs locally: an SQLite database, a Flask Kanban dashboard, and a
 Playwright browser for the employers' forms.
@@ -154,6 +156,26 @@ runs in both modes. Details:
   "Jobs by Adzuna" on the dashboard. Its limits are 25 calls a minute and 250
   a day; a run makes at most `ADZUNA_MAX_CALLS_PER_RUN`.
 
+## Job-Room (Switzerland), with SECO's permission
+
+[Job-Room](https://www.job-room.ch) is Switzerland's public job portal, run by
+SECO. Employers subject to the Stellenmeldepflicht post there, and jobs.ch,
+jobup.ch and JobScout24 pass their adverts on to it. Its job service is not
+published for other programs, and its robots.txt asks crawlers to keep off the
+adverts, so `jobroom.py` is **off unless you set `JOBROOM_ENABLED=1`** - do
+that only once SECO has allowed it (jobroom-api@seco.admin.ch), and keep to
+the limits it sets.
+
+- **Searches.** Each `search_criteria.md` keyword is searched across
+  Switzerland (a keyword pinned only to other countries is skipped). Job-Room
+  matches a keyword anywhere in the advert, so only matching titles are kept.
+- **Adverts.** A search returns a 300-character excerpt; each new job's full
+  advert is one more request, at most `JOBROOM_FETCH_MAX_PER_RUN` a run, 3-6
+  seconds apart. A refusal stops the run.
+- **Links.** The card links to the Job-Room page; the advert's own application
+  link (the employer's form, or the board that passed the advert on) is where
+  the applier starts.
+
 ## A third source: employers' own job feeds
 
 Many employers publish their openings through a hiring system with a public
@@ -291,6 +313,16 @@ will search for.
   screen, not those a filter hides). With cards selected, the column offers
   its moves in a menu: approve, fill or apply, re-evaluate, discard, mark as
   declined (with one reason for all)...
+- **Search** (the box above the board, or press `/`): searches every job at
+  once - title, company, place, the advert, the scoring reasoning, notes and
+  history - and shows only the columns with matches, each card with the
+  passage that matched. Accents and case are ignored (`nestle` finds Nestlé),
+  places match their other names (`geneva` finds Genève and Genf), and a word
+  found nowhere is tried with similar spellings. Use `"phrases"`, `OR`,
+  `-word` and `company:`, `title:`, `place:`, `text:`, `notes:`; **Filters**
+  narrows by column, source, score, date added, salary, work arrangement,
+  recruiter, language, and can include archived Discarded jobs. **?** shows
+  the syntax.
 - **Track filter** above the board, for the tracks in `search_criteria.md`.
 - **Mark as Declined** on an applied job asks for the employer's reason.
 - **Sort** any column by last change, date added, score or salary (the arrow
@@ -324,6 +356,7 @@ python infomaniak.py              # list available models and check the credenti
 python llm.py                     # which models (and effort) each task uses, per provider
 python llm.py --models            # every chat model your keys can use, to pick from
 python adzuna.py                  # run the Adzuna searches and fetch their descriptions
+python jobroom.py                 # run the Job-Room searches (JOBROOM_ENABLED=1) and read the adverts
 python alerts.py --suggest        # the LinkedIn job alerts that match search_criteria.md
 python ats_feeds.py               # read the employers' feeds in companies.yaml
 python ats_feeds.py --detect URL  # the companies.yaml entry for an employer's job link

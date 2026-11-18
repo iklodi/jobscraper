@@ -1,6 +1,7 @@
 import db
 import os
 import json
+import re
 from groq import Groq
 from google import genai
 from docx import Document
@@ -105,14 +106,25 @@ def get_previous_applications():
     return [(company or '', title or '') for company, title in rows]
 
 
-def applications_at(company, previous_applications):
+def applications_at(company, previous_applications, description=''):
     """The past applications that could be duplicates of a job at `company` -
-    only that company's. The whole list was 40,000+ characters that buried
-    the rules."""
+    only that company's, and those at a company the advert itself names: a
+    board or an agency posts under its own name ("Jobup"), and the copy may be
+    in another language, so neither the title nor the company matches. The
+    whole list was 40,000+ characters that buried the rules."""
     from dedupe import company_key
+    from folding import fold
     key = company_key(company)
+    text = ' ' + re.sub(r'\W+', ' ', fold(description or '')) + ' '
+
+    def named(c):
+        k = company_key(c)
+        # The name as whole words, and long enough not to be a common word.
+        return len(k.replace(' ', '')) >= 3 and f' {fold(k)} ' in text
+
     same = [f'{c} - {t}' for c, t in previous_applications
-            if key and (company_key(c) == key or key in company_key(c) or company_key(c) in key)]
+            if (key and (company_key(c) == key or key in company_key(c) or company_key(c) in key))
+            or named(c)]
     return same or ['(none at this company)']
 
 
@@ -250,6 +262,31 @@ def hard_rules():
     return [r.strip().lower() for r in setting.split(',') if r.strip()]
 
 
+# Adverts open only to a country's own citizens (Gulf nationalisation
+# programmes). Any of these in the title marks one; in the advert's text only an
+# explicit restriction does - "Emirati" alone also appears in ordinary adverts.
+NATIONALS_ONLY_REASON = 'Nationals only'
+_NATIONALS = r'(?:uae|emirati|saudi)\s+nationals?|emiratis?'
+NATIONALS_TITLE = re.compile(r'\b(?:uaen|' + _NATIONALS + r'|saudi\s+nationals?)\b', re.I)
+NATIONALS_TEXT = re.compile(
+    r'\b(?:(?:' + _NATIONALS + r')\s+only|only\s+(?:open\s+to\s+|for\s+)?(?:' + _NATIONALS + r')'
+    r'|(?:open|restricted|limited|exclusive(?:ly)?)\s+(?:only\s+)?(?:to|for)\s+(?:' + _NATIONALS + r'))\b', re.I)
+
+
+def nationals_only(title, description=''):
+    """Whether the advert is open only to UAE or Saudi nationals."""
+    return bool(NATIONALS_TITLE.search(title or '') or NATIONALS_TEXT.search(description or ''))
+
+
+def rule_out(result, reason):
+    """Score 1 with the reason first in the reasoning (in place)."""
+    result['score'] = 1.0
+    result['rule_reason'] = reason
+    if not (result.get('reasoning') or '').startswith(reason):
+        result['reasoning'] = f"{reason}. {result.get('reasoning') or ''}".strip()
+    return result
+
+
 def apply_factors(result, model=None):
     """The board score from the model's factors (in place).
 
@@ -333,12 +370,14 @@ def get_gemini_client():
 def evaluate_job(groq_client, gemini_client, job_title, job_company, job_location, job_desc, cv_text, previous_applications, rules_text, is_promoted, custom_instructions=None):
     """Score one job: the model's verdict, then the hard location rules on top."""
     if previous_applications and isinstance(previous_applications[0], tuple):
-        previous_applications = applications_at(job_company, previous_applications)
+        previous_applications = applications_at(job_company, previous_applications, job_desc)
     result = _ask_evaluator(groq_client, gemini_client, job_title, job_company, job_location, job_desc,
                             cv_text, previous_applications, rules_text, is_promoted, custom_instructions)
     if result:
         result['track'] = normalise_track(result.get('track'), get_tracks())
         apply_factors(result, llm.answered_by()[1])
+        if nationals_only(job_title, job_desc):
+            rule_out(result, NATIONALS_ONLY_REASON)
     return result
 
 

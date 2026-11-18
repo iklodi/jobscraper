@@ -41,7 +41,8 @@ CRITICAL TONE INSTRUCTIONS (COVER LETTER):
 - DO NOT use long dashes (em-dashes "—" or en-dashes "–"). Use commas, semicolons, or regular parentheses instead.
 - STRICTLY AVOID typical AI clichés and buzzwords (e.g., "delve", "tapestry", "testament", "beacon", "catalyst", "unleash", "elevate", "thrilled to apply", "embark", "spearhead", "pivotal").
 - Keep sentences concise, factual, and impactful. Do not overcomplicate the sentence structure.
-- ABSOLUTELY NEVER mention the company name or recruiter name ('{company}') anywhere in the text of the cover letter. Mention ONLY the role name. No exceptions!
+- The company may be named in the letter, but never next to the role: write "the Solution Architect role", not "the Solution Architect role at {company}" or "{company}'s Solution Architect position". Further on, name it only where it is relevant (why its business, market or projects fit your experience), and sparingly.
+- Never mistake a recruiter for the employer. First decide from the job description whether '{company}' is the hiring company or a recruiting agency or job board advertising for a client ("our client", "on behalf of", "for a leading bank"). An agency is never the employer: do not write that you want to join it, work for it or contribute to its success. Refer to the employer as the advert does ("your client", "a leading Swiss bank"), and name it only if the advert names it; never guess. {recruiter_fact}
 
 CRITICAL TONE INSTRUCTIONS (CV BULLET POINTS):
 - NEVER use "I" or first-person structures (e.g. avoid "I coordinate with teams").

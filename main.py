@@ -18,9 +18,12 @@ import mode
 import alerts
 import public_jobs
 import declines
+import employer_alerts
+import listing_pages
 import link_queue
 import adzuna
 import search_optimizer
+import jobroom
 import ats_feeds
 import dedupe
 import outcomes
@@ -119,6 +122,37 @@ async def main():
                 + (". ⚠️ LinkedIn walled the fetcher; the rest wait for the next run."
                    if fetch_stats['blocked'] else ""))
 
+    # Employers' own job alerts (talent communities, careers-site alerts),
+    # filed under EMPLOYER_ALERT_FOLDER: queued here, read with the queued
+    # links below.
+    if employer_alerts.configured() and not skip_scrape:
+        print("\n=== Step 1c2: Employers' job-alert emails ===")
+        try:
+            employer_stats = employer_alerts.ingest()
+            for name, added in employer_stats.items():
+                key = f'Employer alert: {name}'
+                keyword_stats[key] = keyword_stats.get(key, 0) + added
+            if employer_stats:
+                source_notes.append(f"Employer job alerts: {len(employer_stats)} employer(s), "
+                                    f"{sum(employer_stats.values())} new jobs queued")
+        except Exception as e:
+            print(f"Reading employers' job alerts failed: {e}")
+            source_notes.append(f"⚠️ Reading employers' job alerts failed: {e}")
+
+    # Employers' listing pages the candidate watches (listing_pages.txt):
+    # matching titles are queued, read with the queued links below.
+    if listing_pages.configured() and not skip_scrape:
+        print("\n=== Step 1c3: Watched listing pages ===")
+        try:
+            listing_stats, listing_lines = await listing_pages.ingest()
+            for name, added in listing_stats.items():
+                key = f'Listing page: {name}'
+                keyword_stats[key] = keyword_stats.get(key, 0) + added
+            source_notes.extend(f"Listing page {line}" for line in listing_lines)
+        except Exception as e:
+            print(f"Watched listing pages failed: {e}")
+            source_notes.append(f"⚠️ Watched listing pages failed: {e}")
+
     # Adzuna's API never touches LinkedIn, so it runs in either mode.
     if adzuna.configured() and not skip_scrape:
         print("\n=== Step 1d: Adzuna job search ===")
@@ -138,6 +172,25 @@ async def main():
             print(f"Adzuna search failed: {e}")
             source_notes.append(f"⚠️ Adzuna search failed: {e}")
     
+    # Job-Room, Switzerland's public job portal: on only with SECO's
+    # permission (JOBROOM_ENABLED). No LinkedIn, either mode.
+    if jobroom.configured() and not skip_scrape:
+        print("\n=== Step 1d2: Job-Room search ===")
+        try:
+            jobroom_stats, jobroom_notes = jobroom.ingest()
+            for key, added in jobroom_stats.items():
+                keyword_stats[key] = keyword_stats.get(key, 0) + added
+            source_notes.extend(jobroom_notes)
+            jobroom_fetch = jobroom.fetch_descriptions()
+            line = (f"Job-Room descriptions: {jobroom_fetch['fetched']} read, {jobroom_fetch['closed']} closed, "
+                    f"{jobroom_fetch['failed']} failed, {jobroom_fetch['pending']} still pending")
+            print(line)
+            source_notes.append(line + (". ⚠️ Job-Room refused a request; the rest wait for the next run."
+                                        if jobroom_fetch['blocked'] else ""))
+        except Exception as e:
+            print(f"Job-Room search failed: {e}")
+            source_notes.append(f"⚠️ Job-Room search failed: {e}")
+
     # Employers' own ATS feeds (#22): public APIs, no LinkedIn, either mode.
     if ats_feeds.configured() and not skip_scrape:
         print("\n=== Step 1e: Employers' job feeds ===")

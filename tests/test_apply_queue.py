@@ -313,3 +313,29 @@ def test_continue_hands_a_paused_job_back_to_the_run(dashboard, monkeypatch):
     assert client.post('/api/jobs/1/continue').get_json() == {'status': 'continuing'}
     client.post('/api/jobs/1/continue')
     assert dashboard.APPLY_QUEUE == [('1', None, False, True)], 'queued once, as a resume'
+
+
+def test_a_crashed_run_releases_the_lock_and_a_refusal_is_reported(tmp_path, monkeypatch):
+    """A run that raised (Chrome closed by hand mid-review) once left the lock
+    behind with the dashboard's own pid, and every later Fill Now was refused
+    without a word."""
+    import os
+    monkeypatch.setattr(applier, 'RUN_LOCK', str(tmp_path / 'applier.lock'))
+
+    async def crash(*args):
+        assert os.path.exists(applier.RUN_LOCK)
+        raise RuntimeError('Target page, context or browser has been closed')
+    monkeypatch.setattr(applier, '_run_applications', crash)
+    with pytest.raises(RuntimeError):
+        asyncio.run(applier.run_applications(queue=lambda **kw: []))
+    assert not os.path.exists(applier.RUN_LOCK), 'the lock goes with the run'
+
+    # A lock this process left with no run going here is stale.
+    open(applier.RUN_LOCK, 'w').write(str(os.getpid()))
+    assert applier.acquire_run_lock()
+    applier.release_run_lock()
+
+    # One held by another live run is refused, and the dashboard is told why.
+    monkeypatch.setattr(applier, 'acquire_run_lock', lambda: False)
+    with pytest.raises(RuntimeError, match='already in progress'):
+        asyncio.run(applier.run_applications(queue=lambda **kw: []))

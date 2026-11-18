@@ -102,12 +102,21 @@ def closed(job_id, status):
 def store(job_id, meta, description, final_url):
     """Fill in the queued job, or retire it when the advert is already on the
     board. Returns (summary line, whether it was a duplicate)."""
-    title = (meta.get('title') or '').strip() or 'Unknown role'
-    company = (meta.get('company') or '').strip() or 'Unknown'
     conn = db.get_connection()
+    known = conn.execute('SELECT title, company, location FROM jobs WHERE job_id = ?', (job_id,)).fetchone()
+    # What the job already has stands when the page gives nothing better: an
+    # employer's alert email names the employer, the role and the place; a
+    # bare queued link has only placeholders.
+    kept = lambda value: value if value and not value.startswith(PLACEHOLDER) else ''
+    old_title, old_company, old_location = (known or ('', '', ''))
+    placeholder_company = bool(old_title and old_title.startswith(PLACEHOLDER))
+    title = (meta.get('title') or '').strip() or kept(old_title) or 'Unknown role'
+    company = ((meta.get('company') or '').strip()
+               or ('' if placeholder_company else (old_company or '').strip()) or 'Unknown')
+    location = (meta.get('location') or '').strip() or (old_location or '')
     conn.execute('UPDATE jobs SET title = ?, company = ?, location = ?, description = ?, link = ?, '
                  'hiring_manager_name = COALESCE(?, hiring_manager_name), jd_language = ? WHERE job_id = ?',
-                 (title, company, meta.get('location') or '', description, final_url,
+                 (title, company, location, description, final_url,
                   meta.get('hiring_manager_name'), meta.get('jd_language'), job_id))
     conn.commit()
     conn.close()

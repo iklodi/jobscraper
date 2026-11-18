@@ -129,6 +129,182 @@ function renderTrackFilter() {
     select.value = trackFilter;
 }
 
+// --- Board search ---------------------------------------------------------
+// The search box looks through every job on the board - the advert, the
+// scoring reasoning and the notes too, not only what the cards show - with
+// accents ignored and places under their other names (search.py does the
+// matching). The filters narrow it further. While either is set, the board
+// shows the results, in the columns they are in; empty columns are hidden.
+let searchJobs = [];
+let searchNotes = [];
+let searchTotal = 0;
+let searchTimer;
+let searchSeq = 0;
+const SEARCH_FILTER_IDS = ['sf-min-score', 'sf-max-score', 'sf-days', 'sf-min-salary', 'sf-arrangement',
+                           'sf-recruiter', 'sf-language', 'sf-archived'];
+
+function findJob(jobId) {
+    return allJobs.find(j => j.job_id === jobId) || searchJobs.find(j => j.job_id === jobId);
+}
+
+function searchParams() {
+    const params = new URLSearchParams();
+    const q = (document.getElementById('board-search')?.value || '').trim();
+    if (q) params.set('q', q);
+    const checked = name => [...document.querySelectorAll(`input[name="${name}"]:checked`)].map(i => i.value);
+    if (checked('sf-column').length) params.set('columns', checked('sf-column').join(','));
+    if (checked('sf-source').length) params.set('sources', checked('sf-source').join(','));
+    const value = id => { const el = document.getElementById(id); return el ? (el.type === 'checkbox' ? (el.checked ? '1' : '') : el.value.trim()) : ''; };
+    const names = { 'sf-min-score': 'min_score', 'sf-max-score': 'max_score', 'sf-days': 'days',
+                    'sf-min-salary': 'min_salary', 'sf-arrangement': 'arrangement',
+                    'sf-recruiter': 'recruiter', 'sf-language': 'language', 'sf-archived': 'archived' };
+    SEARCH_FILTER_IDS.forEach(id => { const v = value(id); if (v) params.set(names[id], v); });
+    return params;
+}
+
+function activeFilterCount() {
+    const params = searchParams();
+    params.delete('q');
+    return [...params.keys()].length;
+}
+
+function searchActive() {
+    return [...searchParams().keys()].length > 0;
+}
+
+async function runSearch() {
+    const seq = ++searchSeq;
+    const params = searchParams();
+    try { sessionStorage.setItem('boardSearch', params.toString()); } catch (e) {}
+    const count = activeFilterCount();
+    const badge = document.getElementById('search-filter-count');
+    if (badge) badge.textContent = count ? `(${count})` : '';
+    if (![...params.keys()].length) { searchJobs = []; searchNotes = []; return; }
+    try {
+        const res = await fetch('/api/search?' + params.toString());
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const data = await res.json();
+        if (seq !== searchSeq) return;              // a newer search has started
+        searchJobs = data.jobs || [];
+        searchNotes = data.notes || [];
+        searchTotal = data.total || 0;
+    } catch (e) {
+        if (seq !== searchSeq) return;
+        searchJobs = []; searchNotes = [`Search failed: ${e.message}`]; searchTotal = 0;
+    }
+}
+
+window.onSearchInput = function(immediate = false) {
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(async () => { await runSearch(); columnLimits = {}; renderBoard(); },
+                             immediate ? 0 : 300);
+};
+
+window.toggleSearchFilters = function() {
+    const panel = document.getElementById('search-filters');
+    panel.hidden = !panel.hidden;
+    document.getElementById('search-filters-btn').classList.toggle('active', !panel.hidden);
+};
+
+window.toggleSearchHelp = function() {
+    const help = document.getElementById('search-help');
+    help.hidden = !help.hidden;
+};
+
+window.resetSearchFilters = function() {
+    document.querySelectorAll('#search-filters input[type=checkbox]').forEach(i => { i.checked = false; });
+    document.querySelectorAll('#search-filters select').forEach(s => { s.value = ''; });
+    document.querySelectorAll('#search-filters input[type=number]').forEach(i => { i.value = ''; });
+    window.onSearchInput(true);
+};
+
+window.clearSearch = function() {
+    const box = document.getElementById('board-search');
+    if (box) box.value = '';
+    window.resetSearchFilters();
+};
+
+// The job's languages, from the board, for the language filter.
+function renderSearchLanguages() {
+    const select = document.getElementById('sf-language');
+    if (!select) return;
+    const current = select.value;
+    const langs = [...new Set(allJobs.map(j => j.jd_language).filter(Boolean))].sort();
+    select.innerHTML = '<option value="">Any</option>' + langs.map(l => `<option>${l.replace(/</g, '&lt;')}</option>`).join('');
+    if (current && !langs.includes(current)) select.insertAdjacentHTML('beforeend', `<option>${current.replace(/</g, '&lt;')}</option>`);
+    select.value = current;
+}
+
+// What matched, on the card: where, a passage around it, and whether only by
+// a similar spelling.
+function searchHitHtml(job) {
+    const m = job.match;
+    if (!m) return '';            // only search results carry a match
+    const where = (m.fields || []).length ? `Found in ${m.fields.join(', ')}` : '';
+    const similar = m.similar ? ' <span class="search-similar" title="Matched by a similar spelling">≈ similar spelling</span>' : '';
+    if (!where && !m.snippet) return '';
+    return `<div class="search-hit">${m.snippet ? `<div class="search-snippet">${m.snippet}</div>` : ''}
+            <div class="search-where">${where}${similar}</div></div>`;
+}
+
+function renderSearchSummary(grouped) {
+    const box = document.getElementById('search-summary');
+    if (!box) return;
+    const clear = document.getElementById('search-clear-btn');
+    if (clear) clear.hidden = !searchActive();
+    if (!searchActive()) { box.hidden = true; return; }
+    const shown = Object.values(grouped).reduce((n, list) => n + list.length, 0);
+    const cols = Object.values(grouped).filter(list => list.length).length;
+    const capped = searchTotal > searchJobs.length ? ` (the first ${searchJobs.length} of ${searchTotal})` : '';
+    const esc = t => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;');
+    box.innerHTML = `<span><b>${shown}</b> ${shown === 1 ? 'job' : 'jobs'} in ${cols} ${cols === 1 ? 'column' : 'columns'}${capped}</span>`
+        + (searchNotes.length ? `<span class="search-notes">${searchNotes.map(esc).join(' · ')}</span>` : '');
+    box.hidden = false;
+}
+
+// "/" jumps to the search box; Escape there clears it.
+document.addEventListener('keydown', e => {
+    const box = document.getElementById('board-search');
+    if (!box) return;
+    if (e.key === '/' && !e.target.closest('input, textarea, select, [contenteditable]')
+            && !document.getElementById('job-modal')?.classList.contains('active')) {
+        e.preventDefault();
+        box.focus();
+        box.select();
+    } else if (e.key === 'Escape' && e.target === box && box.value) {
+        box.value = '';
+        window.onSearchInput(true);
+    }
+});
+
+// A search survives reloading the page (in this tab only).
+document.addEventListener('DOMContentLoaded', () => {
+    let saved = '';
+    try { saved = sessionStorage.getItem('boardSearch') || ''; } catch (e) {}
+    if (!saved) return;
+    const params = new URLSearchParams(saved);
+    const box = document.getElementById('board-search');
+    if (box && params.get('q')) box.value = params.get('q');
+    const lists = { columns: 'sf-column', sources: 'sf-source' };
+    Object.entries(lists).forEach(([key, name]) => (params.get(key) || '').split(',').forEach(v => {
+        const el = document.querySelector(`input[name="${name}"][value="${v}"]`);
+        if (el) el.checked = true;
+    }));
+    const names = { min_score: 'sf-min-score', max_score: 'sf-max-score', days: 'sf-days',
+                    min_salary: 'sf-min-salary', arrangement: 'sf-arrangement', recruiter: 'sf-recruiter',
+                    language: 'sf-language', archived: 'sf-archived' };
+    Object.entries(names).forEach(([key, id]) => {
+        const el = document.getElementById(id);
+        const v = params.get(key);
+        if (!el || !v) return;
+        if (el.type === 'checkbox') el.checked = true;
+        else {
+            if (el.tagName === 'SELECT' && ![...el.options].some(o => o.value === v)) el.insertAdjacentHTML('beforeend', `<option>${v.replace(/</g, '&lt;')}</option>`);
+            el.value = v;
+        }
+    });
+});
+
 // Restore a remembered minimum score once the page has loaded.
 document.addEventListener('DOMContentLoaded', () => {
     document.querySelectorAll('.score-filter').forEach(select => {
@@ -229,6 +405,8 @@ async function fetchJobs() {
         const response = await fetch('/api/jobs');
         allJobs = await response.json();
         renderTrackFilter();
+        renderSearchLanguages();
+        if (searchActive()) await runSearch();
         renderBoard();
         renderStats();
     } catch (error) {
@@ -278,7 +456,10 @@ function renderBoard() {
         'new': [], 'to_apply': [], 'failed': [], 'approved': [], 'applied': [], 'interviewing': [], 'declined': [], 'rejected': []
     };
 
-    allJobs.forEach(job => {
+    // While a search is on, the board shows its results instead (search.py):
+    // every column of the board, archived jobs too if asked for.
+    const searching = searchActive();
+    (searching ? searchJobs : allJobs).forEach(job => {
         if (!trackMatches(job.track)) return;     // the board-wide track filter
         let status = job.status;
         if (['generated', 'synced', 'backlog'].includes(status)) {
@@ -333,6 +514,8 @@ function renderBoard() {
             if (clearButton) clearButton.hidden = !filter.active;
             const inTrack = groupedJobs[status] || [];
             const jobsInCol = filter.active ? inTrack.filter(job => filter.keep(job, status)) : inTrack;
+            // A search shows only the columns it found something in.
+            col.closest('.kanban-column').classList.toggle('search-empty', searching && !jobsInCol.length);
             groupedJobs[status] = jobsInCol;          // what the selection may keep
             const totalCount = jobsInCol.length;
             const limit = columnLimits[status] || 100;
@@ -371,6 +554,7 @@ function renderBoard() {
     });
 
     setupDragAndDrop();
+    renderSearchSummary(groupedJobs);
     renderColumnNav();
     Object.keys(columns).forEach(status => {
         const ids = new Set((groupedJobs[status] || []).map(j => j.job_id));
@@ -387,7 +571,7 @@ function renderColumnNav() {
     const nav = document.getElementById('column-nav');
     const board = document.getElementById('kanban-board');
     if (!nav || !board) return;
-    const columns = [...board.querySelectorAll('.kanban-column')];
+    const columns = [...board.querySelectorAll('.kanban-column:not(.search-empty)')];
     nav.innerHTML = columns.map((col, i) => {
         const h2 = col.querySelector('h2');
         const name = h2 ? (h2.getAttribute('data-title') || h2.innerText) : col.id;
@@ -413,7 +597,8 @@ function markColumnInView() {
     const nav = document.getElementById('column-nav');
     const board = document.getElementById('kanban-board');
     if (!nav || !board || getComputedStyle(nav).display === 'none') return;
-    const columns = [...board.querySelectorAll('.kanban-column')];
+    const columns = [...board.querySelectorAll('.kanban-column:not(.search-empty)')];
+    if (!columns.length) return;
     const left = board.scrollLeft;
     let best = 0;
     columns.forEach((col, i) => {
@@ -437,6 +622,7 @@ function formatStamp(raw) {
 // Where a job's link points, for the button that opens it.
 function listingSite(job) {
     if (isAdzuna(job)) return 'Adzuna';
+    if (String(job.job_id || '').startsWith('jobroom-')) return 'Job-Room';
     let host = '';
     try { host = new URL(job.link).hostname; } catch (e) { return 'the listing'; }
     return /(^|\.)linkedin\.com$/i.test(host) ? 'LinkedIn' : host.replace(/^www\./, '');
@@ -452,7 +638,10 @@ function jobSource(job) {
         const ats = id.split('-')[1] || '';
         return { label: ats.charAt(0).toUpperCase() + ats.slice(1), cls: 'meta-source', title: "The employer's own job feed" };
     }
+    if (id.startsWith('jobroom-')) return { label: 'Job-Room', cls: 'meta-source', title: 'Job-Room (job-room.ch, SECO)' + (src ? ` - search: ${src.replace(/^job-room:\s*/, '')}` : '') };
     if (src.startsWith('alert')) return { label: 'Alert', cls: 'meta-source', title: src.replace(/^alert:\s*/, 'Job alert: ') };
+    if (src.startsWith('employer alert')) return { label: 'Employer alert', cls: 'meta-source', title: src.replace(/^employer alert:\s*/, "The employer's own job alert: ") };
+    if (src.startsWith('listing page')) return { label: 'Watched page', cls: 'meta-source', title: src.replace(/^listing page:\s*/, "A watched listing page: ") };
     if (src === 'link' || id.startsWith('url-')) return { label: 'Link', cls: 'meta-source', title: 'Added with the + button' };
     return { label: 'LinkedIn', cls: 'meta-linkedin', title: 'LinkedIn search' };
 }
@@ -531,6 +720,7 @@ function createCard(job, columnStatus) {
         <div class="card-meta">
             ${metaHtml}
         </div>
+        ${searchHitHtml(job)}
         <div class="card-actions">
             <button class="btn btn-primary" onclick="openJobDetails('${job.job_id}')">View Details</button>
         </div>
@@ -551,12 +741,13 @@ function createCard(job, columnStatus) {
 // reasoning, notes, factors, history and files come with the job itself,
 // fetched when its details open. A failed fetch shows what the card has.
 async function openJobDetails(jobId) {
-    let job = allJobs.find(j => j.job_id === jobId);
+    let job = findJob(jobId);
     try {
         const res = await fetch(`/api/jobs/${encodeURIComponent(jobId)}`);
         if (res.ok) {
             const full = await res.json();
-            if (job) Object.assign(job, full); else { job = full; allJobs.push(full); }
+            // A job only the search found (an archived one) is not put on the board.
+            if (job) Object.assign(job, full); else job = full;
         }
     } catch (e) {}
     if (!job) return;
@@ -970,7 +1161,8 @@ window.pullUpdates = async function(btn) {
 setInterval(() => {
     const isDragging = document.querySelector('.dragging') !== null;
     const isModalOpen = document.getElementById('job-modal').classList.contains('active');
-    const isFilterFocused = document.activeElement && document.activeElement.classList.contains('column-filter');
+    const isFilterFocused = document.activeElement && (document.activeElement.classList.contains('column-filter')
+        || document.activeElement.id === 'board-search');
     
     if (!isDragging && !isModalOpen && !isFilterFocused) {
         fetchJobs().then(reapplyFilters);
@@ -1005,13 +1197,14 @@ function isSelected(status, jobId) {
 const FILL = { label: '📝 Fill Now', run: 'fill' };
 const APPLY = { label: '📤 Apply Now', run: 'apply' };
 const REEVALUATE = { label: 'Re-evaluate', run: 'reevaluate' };
+const REGENERATE = { label: '🔄 Regenerate documents', run: 'regenerate' };
 const REJECT = { label: '✗ Discard', status: 'rejected' };
 const DECLINED = { label: 'Mark as Declined', status: 'declined' };
 const BULK_ACTIONS = {
     new: [REEVALUATE, REJECT],
     to_apply: [{ label: '✓ Approve', status: 'approved' }, FILL, APPLY, REEVALUATE, REJECT],
     failed: [{ label: 'Return to Approved', status: 'approved' }, FILL, APPLY, REJECT],
-    approved: [FILL, APPLY, { label: 'Mark as Applied', status: 'applied' },
+    approved: [FILL, APPLY, REGENERATE, { label: 'Mark as Applied', status: 'applied' },
                { label: 'Mark as Failed', status: 'failed' }, REJECT],
     applied: [{ label: 'Mark as Interviewing', status: 'interviewing' }, DECLINED],
     interviewing: [{ label: 'Back to Applied', status: 'applied' }, DECLINED],
@@ -1056,7 +1249,8 @@ function renderSelectionBar(status) {
     all.indeterminate = !all.checked && selected.size > 0;
     all.disabled = visible.length === 0;
     const menu = bar.querySelector('.bulk-actions');
-    menu.style.display = selected.size ? '' : 'none';
+    // Hidden, not removed, so the cards below never move when it appears.
+    menu.style.visibility = selected.size ? '' : 'hidden';
     if (!selected.size) return;
     const actions = (BULK_ACTIONS[status] || []).map((action, i) => {
         let blocked = '';
@@ -1119,6 +1313,8 @@ window.runBulkAction = async function(status, menu) {
     }
     const question = action.run === 'reevaluate'
         ? `Re-evaluate ${n}? They are scored again one after another; jobs you approved or applied to stay where they are.`
+        : action.run === 'regenerate'
+        ? `Regenerate the CV and cover letter for ${n}? They are rewritten one after another, in each advert's language, replacing the current documents.`
         : `${action.label.replace(/^[^A-Za-z]+/, '')}: ${n}?`
           + (action.status === 'approved' ? '\n\nDocuments are written for each one that has none, one after another.' : '');
     // Declining already asked for the reason; that answer is the confirmation.
@@ -1127,8 +1323,8 @@ window.runBulkAction = async function(status, menu) {
         const res = await fetch('/api/jobs/bulk', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(action.run === 'reevaluate'
-                ? { job_ids: ids, action: 'reevaluate' }
+            body: JSON.stringify(action.run === 'reevaluate' || action.run === 'regenerate'
+                ? { job_ids: ids, action: action.run }
                 : { job_ids: ids, action: 'status', status: action.status, notes: note })
         });
         const data = await res.json();
@@ -1137,7 +1333,7 @@ window.runBulkAction = async function(status, menu) {
         await fetchJobs();
         if (data.skipped) alert(`${data.skipped} of them were skipped: a background run is working on them.`);
         (data.generating || []).forEach(id => {
-            const job = allJobs.find(j => j.job_id === id);
+            const job = findJob(id);
             if (job) job.writing_assets = true;
         });
         if ((data.generating || []).length) {
@@ -1350,7 +1546,7 @@ window.triggerApply = async function(jobId = null, submit = true) {
         // before it is done - nothing to wait for here.
         if (data.status === 'queued' || data.status === 'already_queued') {
             (jobIds || []).forEach(id => {
-                const job = allJobs.find(j => j.job_id === id);
+                const job = findJob(id);
                 if (job && !job.applying) job.apply_queued = true;
             });
             renderBoard();
@@ -1879,6 +2075,7 @@ window.openSettings = function() {
     // Nothing is loaded yet; saving now would post two empty files.
     document.getElementById('settings-criteria').value = '';
     document.getElementById('settings-rules').value = '';
+    document.getElementById('settings-listing').value = '';
     btn.disabled = true;
     btn.innerText = 'Loading...';
 
@@ -1889,6 +2086,8 @@ window.openSettings = function() {
         document.getElementById('settings-rules').value = data.rules.content;
         document.getElementById('settings-path-criteria').innerText = ' — ' + data.search_criteria.path;
         document.getElementById('settings-path-rules').innerText = ' — ' + data.rules.path;
+        document.getElementById('settings-listing').value = (data.listing_pages && data.listing_pages.content) || '';
+        document.getElementById('settings-path-listing').innerText = data.listing_pages ? ' — ' + data.listing_pages.path : '';
         document.getElementById('settings-pass').innerText =
             'Jobs scoring ' + data.min_pass_score + '+ go to To Do';
         window.settingsMode = data.mode;
@@ -1947,7 +2146,8 @@ window.saveSettings = async function() {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
                 search_criteria: document.getElementById('settings-criteria').value,
-                rules: document.getElementById('settings-rules').value
+                rules: document.getElementById('settings-rules').value,
+                listing_pages: document.getElementById('settings-listing').value
             })
         });
         const data = await res.json();
@@ -2136,7 +2336,7 @@ window.continueApply = async function(jobId) {
         const res = await fetch(`/api/jobs/${jobId}/continue`, { method: 'POST' });
         const data = await res.json().catch(() => ({}));
         if (!res.ok) { alert(data.error || 'Could not continue.'); return; }
-        const job = allJobs.find(j => j.job_id === jobId);
+        const job = findJob(jobId);
         if (job) { job.waiting_login = false; job.apply_queued = true; }
         renderBoard();
         if (document.getElementById('job-modal').classList.contains('active')) openJobDetails(jobId);

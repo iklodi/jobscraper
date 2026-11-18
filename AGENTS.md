@@ -124,6 +124,56 @@ an advert already on the board. LinkedIn links are left to `public_jobs.py`,
 which in turn skips `url-` jobs. Single adverts chosen by the candidate, 5-10 s
 apart - not a crawl.
 
+### `employer_alerts.py` — employers' own job-alert emails
+The alerts an employer's careers site sends (talent communities), filed by the
+candidate under `EMPLOYER_ALERT_FOLDER`, read through `alerts.read_mail` (the
+one IMAP path; processed mail in `employer_alert_emails`). One parser per
+applicant-tracking system, chosen by the sender: SAP SuccessFactors
+(`...jobnotification@...jobs2web.com`; "Role - Place" linked to `/job/<slug>/<id>/`)
+and Teamtailor (`no-reply@...teamtailor-mail.com`; `/jobs/<id>-<slug>`). Only
+links of that job-page shape are taken, cut to the page itself (the emails'
+links carry tracking and SuccessFactors' recipient id, `eid`); sign-in links,
+receipts from a recruiter's address and welcome mail yield nothing and are
+never followed. The jobs are queued as `url-` jobs with the employer, role and
+place from the email and `apply_url` set to the page, so `link_queue` reads
+them the same night and the applier starts there. `link_queue.store` keeps
+what a job already has when the page gives no title, company or location.
+
+### `listing_pages.py` — employers' listing pages the candidate watches
+`CVS_DIR/listing_pages.txt` (one careers page per line, `| Company`, `| all`;
+edited in Search Settings too) is read nightly in a fresh `chromium.launch()`.
+Postings are found as the largest group of same-shaped links (`_template`;
+links shaped like the listing's own address are its filters, not postings;
+an id in the address weighs in), from schema.org JobPosting data, or from the
+JSON a page embeds for its scripts (`embedded_links`: objects with a title
+and an address) - and only if none of those finds any, the model picks them
+from the links. Paging: a next address (rel=next, a "Next" link, page=/start=
+in the address), else the page's own Next or "more results" button. **Every
+request is checked against robots.txt** (`Robots`; the page's own requests
+too, through a route guard that aborts disallowed document/XHR/fetch
+requests), so a site that closes `?page=` or its `/api` to programs is read
+as far as it allows and the summary says so. Do not add a way around that.
+A `page=1` in a watched address is dropped (it is the plain listing). Past
+`LISTING_MAX_PAGES`, the site's search (`search_url`) is used for the
+keywords, if robots.txt allows. Matching titles (`ats_feeds.title_matches`)
+are queued through `employer_alerts.store` with the posting as `apply_url`.
+
+### `jobroom.py` — Job-Room, Switzerland's public job portal
+Off unless `JOBROOM_ENABLED` is set: Job-Room's job service
+(`/jobadservice/api/jobAdvertisements/_search`, POST) is not published for
+other programs and robots.txt asks crawlers off the adverts, so it is used
+only with SECO's permission. Each `search_criteria.md` keyword is searched
+across Switzerland (`onlineSince` days; keywords pinned only abroad are
+skipped); the service matches anywhere in the advert, so only titles passing
+`ats_feeds.title_matches` are kept. Results mark matches with `<em>`, which is
+stripped. Ids are `jobroom-<advert id>`, the link is the Job-Room page,
+`apply_url` the advert's `applyChannel.formUrl` (else `externalUrl`), and the
+300-character excerpt goes in `snippet`. `fetch_descriptions` reads each new
+advert in full (GET `/jobAdvertisements/<id>`); 404/410 closes the job, and a
+401/403/429 stops the run - never retried around. `public_jobs` skips these
+jobs. Requests are 3-6 s apart, capped per run (`JOBROOM_MAX_CALLS_PER_RUN`,
+`JOBROOM_FETCH_MAX_PER_RUN`).
+
 ### `ats_feeds.py` — employers' own job feeds, in either mode
 One adapter per ATS (Greenhouse, Lever, Ashby, Personio, SmartRecruiters,
 Recruitee), each reading the public feed documented for programs: never the
@@ -171,8 +221,8 @@ another copy, moves to Rejected with "Duplicate of #id".
 ### `main.py` — the nightly controller
 Full mode also runs the LinkedIn searches; safe mode does not. Both then read the job-alert
 emails (when IMAP is configured), fetch descriptions logged out and retire
-the ones that never came (`expire_stale`), run the Adzuna searches and the
-employer feeds, read the queued links, sweep duplicates, read LinkedIn's
+the ones that never came (`expire_stale`), run the Adzuna and (when enabled)
+Job-Room searches and the employer feeds, read the queued links, sweep duplicates, read LinkedIn's
 status emails and the decline folder, score, and email the summary. Each step
 is wrapped: one that fails (a crashed LinkedIn tab, a refused feed) is noted
 in the summary and the rest still run. `--no-scrape` skips every source.
@@ -206,7 +256,9 @@ candidate wants a weak factor outweighable by strong ones: rules.md's "must
 score 1 or 2" is weighed in the factor it concerns, a job breaking the
 location rules gets location 0 (`location_gate` on the reported facts), and
 only `HARD_RULES` reasons (default "Already applied", "Blacklisted company")
-set 1. The move penalty applies only to old-style answers without factors.
+set 1. An advert open only to UAE or Saudi nationals (`nationals_only`: "UAEN",
+"UAE National", "Emirati", "Saudi National" in the title, or an explicit
+"... nationals only" in the text) is set to 1 in code, reason "Nationals only". The move penalty applies only to old-style answers without factors.
 The factors and the model are stored (`factor_scores`, `scored_by`) and
 shown in the job's detail view. Keep the factor scale and the weights apart:
 a model's grading bias belongs in its weight set (`scoring_weights.yaml`
@@ -275,7 +327,8 @@ greeting too familiar for a stranger is made formal the same way
 Monsieur," unless the advert gives the title), never "Liebe/Lieber" in
 German. A
 failed CV translation leaves it in English with a note in the job's history.
-The job's track and its description go into the prompt, so a business
+The scorer's recruiter flag goes in as a fact (`{recruiter_fact}`), so the letter
+never writes to an agency as if it were the employer. The job's track and its description go into the prompt, so a business
 analyst application reads like one (`track_vocabulary`). A country's own
 spelling is applied in code (`locales` `spelling`): German documents for a
 Swiss job use ss, never ß.
@@ -377,6 +430,23 @@ from LinkedIn or its emails carry sign-in tokens. In safe mode every page is
 read in a fresh `chromium.launch()` browser, never the profile, and a LinkedIn
 sign-in wall is reported, not worked around.
 
+### `search.py` — the board's search box
+`/api/search` (`search.search`): free text over title, company, place, the
+advert, the scoring reasoning, notes and history, with the filters
+(`read_filters`: columns, sources, score, date added, salary, work
+arrangement, recruiter, language, archived). Text is folded (`fold`: case,
+accents, ß) and a word matches at the start of a word, so "AI" does not find
+"email". A place matches its other names (`PLACES`), a company its
+`COMPANY_ALIASES`, and a spelt-out umlaut the plain letter ("zuerich"). Only
+a word that no title, company or place contains gets spelling neighbours
+(edit distance 1, 2 from nine letters): "Lausane" finds Lausanne, but
+"Geneva" never finds Genova. Query syntax: "phrases", OR, -word, and field
+prefixes (`FIELD_NAMES`). The folded text of every job is cached and rebuilt
+when `jobs.db` or its WAL changes (about a second; the dashboard builds it at
+start). The board shows the results in their columns and hides empty ones
+(`searchActive`/`searchJobs` in `app.js`); a job only the search found
+(archived) is never added to `allJobs`.
+
 ### `app.py` / `static/app.js` / `templates/index.html`
 Flask dashboard. Columns: Pending Eval (`new`), To Do, Approved, Applied,
 Interviewing, Declined, Failed, Discarded (status `rejected`; the
@@ -391,7 +461,9 @@ clear-the-column button: Select all and a bulk move do that. Every card has a ch
 cards on screen (not those a filter hides or behind Load More), and while any
 are selected the column offers its moves in a menu (`BULK_ACTIONS` in
 `app.js`). `/api/jobs/bulk` makes the moves, skips jobs a background run
-holds, and writes documents for jobs approved together one after another.
+holds, and writes documents for jobs approved together one after another
+(Approved's Regenerate documents rewrites them the same way, status unchanged).
+The menu is hidden with `visibility`, not removed, so the cards never shift.
 A track filter above the board (`/api/tracks`) applies to every column, and each
 column's text and score filters to all its jobs, not just the cards drawn:
 `renderBoard` builds every column from the jobs that pass, so counts ("n of

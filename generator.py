@@ -117,6 +117,16 @@ def generate_tailored_texts(groq_client, gemini_client, job, cv_text, dossier_te
     candidate_name = os.environ.get('CANDIDATE_NAME', 'Jane Doe')
     
     track_instruction = track_vocabulary(job_id)
+    # Whether the company is an agency: the scorer decided it once (the card's
+    # Recruiter tag), so the letter follows it instead of deciding again.
+    if is_recruiter:
+        recruiter_fact = (f"Already established for this job: '{company}' is a recruiting agency or job board "
+                          f"advertising for a client, not the employer.")
+    elif is_recruiter is not None and is_recruiter != '':
+        recruiter_fact = (f"Already established for this job: '{company}' is the employer itself, "
+                          f"not a recruiting agency.")
+    else:
+        recruiter_fact = ''
 
     custom_block = f"\nCRITICAL CUSTOM INSTRUCTIONS FROM THE USER (these override any conflicting rules below, including Task 5):\n{custom_instructions}\n" if custom_instructions else ""
 
@@ -132,6 +142,7 @@ def generate_tailored_texts(groq_client, gemini_client, job, cv_text, dossier_te
                             .replace('{candidate_name}', candidate_name) \
                             .replace('{language_instruction}', language_instruction) \
                             .replace('{track_instruction}', track_instruction) \
+                            .replace('{recruiter_fact}', recruiter_fact) \
                             .replace('{cv_norms}', norms_text)
     # The CV and dossier are the same for every job: the cacheable start.
     cache_prefix = prompt_template[:prompt_template.index("I am applying for the '{title}'")] \

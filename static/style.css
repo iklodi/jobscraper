@@ -873,3 +873,105 @@ h1 {
 
 .add-job-pdf { margin: 0.4rem 0 1rem; font-size: 0.9rem; color: #cbd5e1; }
 .add-job-urls.add-job-text { white-space: pre-wrap; overflow-x: hidden; word-break: break-word; }
+
+/* Board search (search.py): the box, its filters and the results. */
+.board-filters { flex-wrap: wrap; }
+.board-search {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex: 1 1 420px;
+    position: relative;
+}
+.board-search-icon { position: absolute; left: 10px; font-size: 0.85rem; opacity: 0.6; pointer-events: none; }
+.board-search input {
+    flex: 1;
+    min-width: 0;
+    padding: 8px 12px 8px 32px;
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid var(--glass-border);
+    border-radius: 8px;
+    color: var(--text-primary);
+    font: inherit;
+    font-size: 0.9rem;
+}
+.board-search input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-glow); }
+.board-search .btn { white-space: nowrap; padding: 7px 12px; }
+.board-search-field { flex: 1; min-width: 0; display: flex; align-items: center; position: relative; }
+.board-search-field input { padding-right: 76px; }
+.board-search-field input::-webkit-search-cancel-button { display: none; }
+.board-search-clear {
+    position: absolute;
+    right: 6px;
+    padding: 3px 8px;
+    background: rgba(255, 255, 255, 0.08);
+    border: 1px solid var(--glass-border);
+    border-radius: 6px;
+    color: var(--text-primary);
+    font: inherit;
+    font-size: 0.78rem;
+    cursor: pointer;
+}
+.board-search-clear:hover { background: rgba(255, 255, 255, 0.16); border-color: var(--accent); }
+.board-search-clear[hidden] { display: none; }
+#search-filters-btn.active { border-color: var(--accent); }
+.search-panel {
+    margin: 0 0 1rem;
+    padding: 0.75rem 1rem;
+    background: var(--glass-bg);
+    border: 1px solid var(--glass-border);
+    border-radius: 10px;
+    font-size: 0.85rem;
+    color: var(--text-secondary);
+}
+.search-panel[hidden], .search-summary[hidden] { display: none; }
+.search-panel fieldset { border: none; margin: 0 0 0.6rem; padding: 0; display: flex; flex-wrap: wrap; gap: 0.35rem 1rem; }
+.search-panel legend { font-weight: 600; color: var(--text-primary); margin-bottom: 0.3rem; padding: 0; }
+.search-panel label { display: inline-flex; align-items: center; gap: 0.35rem; cursor: pointer; }
+.search-panel select, .search-panel input[type=number] {
+    padding: 4px 8px;
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid var(--glass-border);
+    border-radius: 6px;
+    color: var(--text-primary);
+    font: inherit;
+}
+.search-panel input[type=number] { width: 8rem; }
+.search-panel select option { background: #1e293b; }
+.search-archived { flex-basis: 100%; }
+.search-panel-actions { display: flex; justify-content: flex-end; }
+.search-help p { margin: 0 0 0.5rem; line-height: 1.5; }
+.search-help ul { margin: 0 0 0.5rem 1.2rem; padding: 0; line-height: 1.7; }
+.search-help code { background: rgba(255, 255, 255, 0.08); padding: 1px 5px; border-radius: 4px; color: var(--text-primary); }
+.search-summary {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 1rem;
+    margin: 0 0 1rem;
+    font-size: 0.85rem;
+    color: var(--text-secondary);
+}
+.search-summary b { color: var(--text-primary); }
+.search-notes { font-style: italic; }
+.kanban-column.search-empty { display: none; }
+.search-hit {
+    margin-top: 0.5rem;
+    padding: 0.4rem 0.55rem;
+    border-left: 2px solid var(--accent);
+    background: rgba(59, 130, 246, 0.07);
+    border-radius: 4px;
+    font-size: 0.78rem;
+    line-height: 1.4;
+    color: var(--text-secondary);
+    overflow-wrap: anywhere;
+}
+.search-snippet b { color: var(--text-primary); font-weight: 600; }
+.search-hit mark, .card-title mark { background: rgba(250, 204, 21, 0.35); color: var(--text-primary); border-radius: 2px; padding: 0 1px; }
+.search-where { margin-top: 0.2rem; font-size: 0.72rem; opacity: 0.8; }
+.search-similar { color: #fbbf24; }
+@media (max-width: 768px) {
+    .board-search { flex-basis: 100%; }
+    .search-panel input[type=number] { width: 100%; }
+}
+.btn-small { padding: 4px 10px; font-size: 0.8rem; }

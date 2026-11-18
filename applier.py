@@ -2214,11 +2214,19 @@ async def _walk_to_form(target, client, profile, job, auto_submit, trace, attach
 RUN_LOCK = '/tmp/jobscraper_applier.lock'
 
 
+_RUN_ACTIVE = False         # a run_applications() is going in this process
+
+
 def acquire_run_lock():
     """Refuse to start a second applier: two runs fight over the browser and DB."""
     if os.path.exists(RUN_LOCK):
         try:
             pid = int(open(RUN_LOCK).read().strip())
+            # The dashboard runs the applier in its own process, so a lock
+            # with its pid outlives a run that crashed: stale unless a run
+            # is actually going here.
+            if pid == os.getpid() and not _RUN_ACTIVE:
+                raise ProcessLookupError
             os.kill(pid, 0)          # raises if that process is gone
             return False
         except (ValueError, ProcessLookupError, PermissionError, OSError):
@@ -2387,11 +2395,27 @@ async def run_applications(limit=None, job_ids=None, auto_submit=False, queue=No
     It finishes only when `queue(final=True)` has nothing more; from then on
     the dashboard starts a new run for the next job.
     """
+    global _RUN_ACTIVE
     if not acquire_run_lock():
         print('Another application run is already in progress; not starting a second one.')
         if queue:
             queue(final=True, discard=True)
+            # The dashboard says why nothing opened, instead of nothing.
+            raise RuntimeError('another application run is already in progress '
+                               f'(lock: {RUN_LOCK}). Try again when it has finished.')
         return []
+    _RUN_ACTIVE = True
+    try:
+        return await _run_applications(limit, job_ids, auto_submit, queue)
+    finally:
+        # However the run ends - a browser closed by hand mid-review raises -
+        # the lock goes, or every later run is refused.
+        _RUN_ACTIVE = False
+        APPLYING.clear()
+        release_run_lock()
+
+
+async def _run_applications(limit, job_ids, auto_submit, queue):
 
     db.init_db()
     profile = load_profile()

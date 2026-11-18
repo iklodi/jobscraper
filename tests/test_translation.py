@@ -95,6 +95,24 @@ def test_requested_letter_language_goes_into_the_prompt(monkeypatch):
     assert 'ENTIRELY IN French' in seen[1]
 
 
+def test_the_letter_follows_the_recruiter_flag(monkeypatch):
+    """The scorer's recruiter flag (the card's tag) reaches the letter prompt."""
+    seen = []
+    monkeypatch.setattr(generator, 'load_prompt', lambda name: (
+        "CV {cv_text} {dossier_text}\nI am applying for the '{title}' at {company}. {recruiter_fact}"))
+    monkeypatch.setattr(generator.llm, 'chat_json',
+                        lambda prompt, schema, **kw: seen.append(prompt) or {
+                            'cv_summary': 's', 'cv_replacements': [], 'cv_removals': [],
+                            'cover_letter_body': 'b', 'company_hq': 'h', 'display_company': 'd'})
+    for flag in (1, 0, None):
+        job = ('1', 'Role', 'Example Staffing', 'Bern', 'desc', 'x', 8, '', 'approved', '', 0, '', flag,
+               None, 'English', '')
+        generator.generate_tailored_texts(None, None, job, 'cv', 'dossier')
+    assert "'Example Staffing' is a recruiting agency" in seen[0]
+    assert "'Example Staffing' is the employer itself" in seen[1]
+    assert 'Already established' not in seen[2] and '{recruiter_fact}' not in seen[2]
+
+
 def test_regenerate_passes_the_dropdowns(tmp_path, monkeypatch):
     import app as dashboard
     path = str(tmp_path / 'jobs.db')

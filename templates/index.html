@@ -64,12 +64,88 @@
         <div id="run-result" class="run-result" style="display:none;"></div>
 
         <div class="board-filters">
+            <div class="board-search">
+                <div class="board-search-field">
+                    <span class="board-search-icon" aria-hidden="true">🔎</span>
+                    <input type="search" id="board-search" autocomplete="off" spellcheck="false"
+                           placeholder='Search all jobs: Nestlé, Genève, "solution architect", company:…, -recruiter  ( / )'
+                           aria-label="Search the whole board" oninput="onSearchInput()"
+                           onkeydown="if (event.key === 'Enter') onSearchInput(true)">
+                    <button type="button" class="board-search-clear" id="search-clear-btn" hidden
+                            onclick="clearSearch()" title="Clear the search and its filters (Esc)">✕ Clear</button>
+                </div>
+                <button type="button" class="btn" id="search-filters-btn" onclick="toggleSearchFilters()"
+                        title="Narrow the search: columns, score, source, date, salary and more">Filters <span id="search-filter-count"></span></button>
+                <button type="button" class="btn" onclick="toggleSearchHelp()" title="How to search">?</button>
+            </div>
             <label>Track
                 <select id="track-filter" onchange="setTrackFilter(this.value)" title="Show only the jobs in one search track">
                     <option value="">All tracks</option>
                 </select>
             </label>
         </div>
+
+        <div id="search-help" class="search-panel search-help" hidden>
+            <p>Searches every job on the board - title, company, place, the advert, the scoring reasoning, notes and history - in one go. Case and accents are ignored: <code>nestle</code> finds Nestlé, <code>zuerich</code> finds Zürich, and a place finds its other names (<code>geneva</code> finds Genève, Genf and Ginevra). A word not found anywhere is tried with similar spellings (<code>lausane</code> finds Lausanne).</p>
+            <ul>
+                <li><code>sap geneva</code> - both words (a word matches at the start of a word: <code>analyst</code> finds "analysts")</li>
+                <li><code>"solution architect"</code> - the exact phrase</li>
+                <li><code>architect OR consultant</code> - either one</li>
+                <li><code>-recruiter</code> - leave out jobs with this word</li>
+                <li><code>title:</code> <code>company:</code> <code>place:</code> <code>text:</code> (the advert) <code>reason:</code> <code>notes:</code> - look in one field only, e.g. <code>company:elca</code>, <code>title:"product owner"</code></li>
+            </ul>
+            <p>Discarded jobs older than the board shows are left out unless "Include archived" is ticked under Filters.</p>
+        </div>
+
+        <div id="search-filters" class="search-panel" hidden onchange="onSearchInput(true)">
+            <fieldset><legend>Columns</legend>
+                <label><input type="checkbox" name="sf-column" value="new"> Pending Eval</label>
+                <label><input type="checkbox" name="sf-column" value="to_apply"> To Do</label>
+                <label><input type="checkbox" name="sf-column" value="approved"> Approved</label>
+                <label><input type="checkbox" name="sf-column" value="applied"> Applied</label>
+                <label><input type="checkbox" name="sf-column" value="interviewing"> Interviewing</label>
+                <label><input type="checkbox" name="sf-column" value="declined"> Declined</label>
+                <label><input type="checkbox" name="sf-column" value="failed"> Failed</label>
+                <label><input type="checkbox" name="sf-column" value="rejected"> Discarded</label>
+            </fieldset>
+            <fieldset><legend>Source</legend>
+                <label><input type="checkbox" name="sf-source" value="linkedin"> LinkedIn search</label>
+                <label><input type="checkbox" name="sf-source" value="alert"> Job alert</label>
+                <label><input type="checkbox" name="sf-source" value="adzuna"> Adzuna</label>
+                <label><input type="checkbox" name="sf-source" value="jobroom"> Job-Room</label>
+                <label><input type="checkbox" name="sf-source" value="feed"> Employer feed</label>
+                <label><input type="checkbox" name="sf-source" value="employer_alert"> Employer alert</label>
+                <label><input type="checkbox" name="sf-source" value="watched"> Watched page</label>
+                <label><input type="checkbox" name="sf-source" value="added"> Added by me</label>
+            </fieldset>
+            <fieldset class="search-fields"><legend>Job</legend>
+                <label>Score from
+                    <select id="sf-min-score"><option value="">any</option><option>5</option><option>6</option><option>7</option><option>7.5</option><option>8</option><option>8.5</option><option>9</option></select>
+                </label>
+                <label>to
+                    <select id="sf-max-score"><option value="">any</option><option>5</option><option>6</option><option>7</option><option>7.5</option><option>8</option><option>8.5</option><option>9</option></select>
+                </label>
+                <label>Added in the last
+                    <select id="sf-days"><option value="">any time</option><option value="1">day</option><option value="3">3 days</option><option value="7">week</option><option value="14">2 weeks</option><option value="30">month</option><option value="90">3 months</option></select>
+                </label>
+                <label>Salary at least
+                    <input type="number" id="sf-min-salary" min="0" step="10000" placeholder="per year" oninput="onSearchInput()">
+                </label>
+                <label>Work
+                    <select id="sf-arrangement"><option value="">any</option><option value="remote">Remote</option><option value="hybrid">Hybrid</option><option value="on-site">On-site</option></select>
+                </label>
+                <label>Employer
+                    <select id="sf-recruiter"><option value="">any</option><option value="direct">Direct</option><option value="recruiter">Recruiter</option></select>
+                </label>
+                <label>Advert language
+                    <select id="sf-language"><option value="">Any</option></select>
+                </label>
+                <label class="search-archived"><input type="checkbox" id="sf-archived"> Include archived (Discarded jobs no longer on the board)</label>
+            </fieldset>
+            <div class="search-panel-actions"><button type="button" class="btn btn-small" onclick="resetSearchFilters()">Reset filters</button></div>
+        </div>
+
+        <div id="search-summary" class="search-summary" hidden></div>
 
 
         <!-- Phones: one column fills the screen, so this strip jumps between them. -->
@@ -165,6 +241,19 @@
                     <span id="settings-path-rules" style="text-transform: none; opacity: 0.5;"></span></h4>
                 <textarea id="settings-rules" spellcheck="false"
                           style="width: 100%; height: 260px; padding: 12px; border-radius: 8px;
+                                 border: 1px solid rgba(255,255,255,0.1); background: rgba(0,0,0,0.25);
+                                 color: white; font-family: ui-monospace, monospace; font-size: 0.82rem;
+                                 line-height: 1.5; resize: vertical;"></textarea>
+
+                <h4 style="margin-top: 1.2rem;">Employers' listing pages to watch
+                    <span id="settings-path-listing" style="text-transform: none; opacity: 0.5;"></span></h4>
+                <p style="font-size: 0.85rem; opacity: 0.75; margin: 0.3rem 0 0.5rem;">One careers page per line,
+                    with the site's own filters in its address. Read each night as far as the site's robots.txt
+                    allows; titles matching a keyword are scored. Optional: <code>| Company</code>, and
+                    <code>| all</code> to score every job.</p>
+                <textarea id="settings-listing" spellcheck="false"
+                          placeholder="https://careers.example.com/en/jobs/switzerland | Example"
+                          style="width: 100%; height: 110px; padding: 12px; border-radius: 8px;
                                  border: 1px solid rgba(255,255,255,0.1); background: rgba(0,0,0,0.25);
                                  color: white; font-family: ui-monospace, monospace; font-size: 0.82rem;
                                  line-height: 1.5; resize: vertical;"></textarea>

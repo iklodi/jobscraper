@@ -260,6 +260,17 @@ async def main():
                 return
     else:
         print("\n=== Step 2: Evaluating Skipped (--no-eval flag used) ===")
+
+    # One mandate advertised by several recruiters: keep one copy. After
+    # scoring, which is what flags a poster as a recruiter.
+    try:
+        mandates = dedupe.sweep_recruiters()
+        if mandates:
+            print(f"Recruiter copies: {len(mandates)} moved to Rejected.")
+            source_notes.append(f"Recruiters: {len(mandates)} copies of a mandate another recruiter "
+                                f"also advertises moved to Rejected")
+    except Exception as e:
+        print(f"Recruiter sweep failed: {e}")
         
     # Assets are written only for jobs approved by hand in the dashboard, so
     # the nightly run stops at scoring. Pass --gen to sweep every to_apply

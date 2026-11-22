@@ -16,3 +16,4 @@ Respond in JSON:
     "preferred_job": "new",
     "reasoning": "brief explanation"
 }
+"preferred_job" is "new" or "old". Write the reasoning to me, in the second person ("this one fits your EA track better", "your backlog") - never in the first person ("my", "I am").

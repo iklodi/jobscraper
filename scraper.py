@@ -56,13 +56,15 @@ READ_CARDS_JS = """sel => {
 }"""
 
 # The open advert's text: the section headed "About the job", without the
-# heading or the trailing "… more" of a collapsed box.
+# heading or the "… more" button of a collapsed box, which sits mid-text when
+# a block such as the poster's requirements follows.
 READ_DESCRIPTION_JS = """() => {
     const heading = [...document.querySelectorAll('h2')]
         .find(h => /^(About the job|À propos de l.offre d.emploi|Info zum Job|Über den Job)/i.test(h.innerText.trim()));
     if (!heading) return '';
     const section = heading.parentElement.parentElement;
-    return section.innerText.replace(heading.innerText, '').replace(/…\\s*more\\s*$/, '').trim();
+    return section.innerText.replace(heading.innerText, '')
+        .replace(/^[ \\t]*(?:…|\\.\\.\\.)\\s*more[ \\t]*$/gim, '').replace(/\\n{3,}/g, '\\n\\n').trim();
 }"""
 
 

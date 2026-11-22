@@ -224,6 +224,15 @@ def location_penalty(result):
     return 0, None
 
 
+def with_note(reasoning, note):
+    """The reasoning with a note from the code after it, as its own
+    paragraph: the model's Pros and Cons lists come first."""
+    reasoning = (reasoning or '').strip()
+    if note in reasoning:
+        return reasoning
+    return f"{reasoning}\n\n{note}.".strip()
+
+
 def apply_location_rules(result):
     """The location gate, then the move penalty, on a model's answer (in place)."""
     score = result.get('score') or 0
@@ -231,12 +240,12 @@ def apply_location_rules(result):
     if broken:
         if score > 2:
             result['score'] = 2.0
-            result['reasoning'] = f"{broken}. {result.get('reasoning') or ''}".strip()
+            result['reasoning'] = with_note(result.get('reasoning'), broken)
         return result
     points, why = location_penalty(result)
     if points and score > 1:
         result['score'] = round(max(1, score - points), 2)
-        result['reasoning'] = f"{why} (fit {format_score(score)}). {result.get('reasoning') or ''}".strip()
+        result['reasoning'] = with_note(result.get('reasoning'), f"{why} (fit {format_score(score)})")
     return result
 
 
@@ -279,11 +288,10 @@ def nationals_only(title, description=''):
 
 
 def rule_out(result, reason):
-    """Score 1 with the reason first in the reasoning (in place)."""
+    """Score 1 with the reason noted after the reasoning (in place)."""
     result['score'] = 1.0
     result['rule_reason'] = reason
-    if not (result.get('reasoning') or '').startswith(reason):
-        result['reasoning'] = f"{reason}. {result.get('reasoning') or ''}".strip()
+    result['reasoning'] = with_note(result.get('reasoning'), reason)
     return result
 
 
@@ -305,14 +313,13 @@ def apply_factors(result, model=None):
     broken = location_gate(result)
     if broken:
         factors['location'] = min(factors['location'], LOCATION_BROKEN)
-        result['reasoning'] = f"{broken}: location {LOCATION_BROKEN}. {result.get('reasoning') or ''}".strip()
+        result['reasoning'] = with_note(result.get('reasoning'), f"{broken}: location {LOCATION_BROKEN}")
     result['factors'] = factors
     result['score'] = scoring.composite(factors, model)
     reason = (result.get('rule_reason') or '').strip()
     if reason and any(reason.lower().startswith(rule) for rule in hard_rules()):
         result['score'] = 1.0
-        if not (result.get('reasoning') or '').startswith(reason):
-            result['reasoning'] = f"{reason}. {result.get('reasoning') or ''}".strip()
+        result['reasoning'] = with_note(result.get('reasoning'), reason)
     return result
 
 
@@ -697,7 +704,7 @@ def apply_move_penalty(statuses=('to_apply', 'generated'), ask=None):
         new_status = status if new >= min_pass_score() else 'scored'
         conn = db.get_connection()
         conn.execute('UPDATE jobs SET score = ?, reasoning = ? WHERE job_id = ?',
-                     (new, f'{why} (fit {format_score(score)}). {reasoning or ""}'.strip(), job_id))
+                     (new, with_note(reasoning, f'{why} (fit {format_score(score)})'), job_id))
         conn.commit()
         conn.close()
         if new_status != status:

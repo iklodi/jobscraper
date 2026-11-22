@@ -161,3 +161,66 @@ def sweep(dry_run=False):
         conn.commit()
     conn.close()
     return [(job_id, kept) for job_id, kept, _ in moved]
+
+
+# One client's mandate offered through several agencies: the same title in
+# the same place, each copy posted by a recruiter. Short titles ("Project
+# Manager") are too common to go on, and a mandate re-advertised months later
+# is another one.
+MANDATE_MIN_WORDS = 3
+MANDATE_DAYS = 30
+MANDATE_NOTE = 'Same mandate via another recruiter: #{kept}'
+
+
+def place_key(location):
+    """The town of a location: "Bern (BE)", "Bern, Switzerland" and "Bern"."""
+    return _norm(re.split(r'[,(/|]', location or '')[0])
+
+
+def _day(created):
+    import datetime
+    try:
+        return datetime.date.fromisoformat(str(created)[:10])
+    except ValueError:
+        return None
+
+
+def sweep_recruiters(dry_run=False):
+    """Retire the extra copies of a mandate that several recruiters advertise.
+
+    Applying to one client through two agencies usually costs both
+    submissions, so only one copy stays: the one furthest along, then the
+    best scored. The rest move to Rejected under the rule sweep() uses, with
+    a note naming the copy kept. Only jobs the scorer flagged as posted by a
+    recruiter count, so this runs after scoring. Returns [(job_id, kept_id)].
+    """
+    conn = db.get_connection()
+    rows = conn.execute("SELECT job_id, title, company, location, status, score, created_at FROM jobs "
+                        "WHERE is_recruiter = 1").fetchall()
+    groups = {}
+    for job_id, title, company, location, status, score, created in rows:
+        key = (title_key(title), place_key(location))
+        if all(key) and len(key[0].split()) >= MANDATE_MIN_WORDS and _day(created):
+            groups.setdefault(key, []).append((job_id, company, status, score or 0, _day(created)))
+    rank = {s: i for i, s in enumerate(KEEP_ORDER)}
+    moved = []
+    for copies in groups.values():
+        copies.sort(key=lambda c: (rank.get(c[2], len(rank)), -c[3], c[4]))
+        kept_id, kept_company, kept_status, _, kept_day = copies[0]
+        for job_id, company, status, _, day in copies[1:]:
+            if same_company(company, kept_company) or abs((day - kept_day).days) > MANDATE_DAYS:
+                continue
+            if status in SWEEPABLE or (status in db.PROTECTED_STATUSES and status not in APPLIED
+                                       and kept_status in APPLIED):
+                moved.append((job_id, kept_id, status))
+    if not dry_run:
+        import datetime
+        now = datetime.datetime.now()
+        for job_id, kept, status in moved:
+            conn.execute("UPDATE jobs SET status = 'rejected' WHERE job_id = ?", (job_id,))
+            conn.execute("INSERT INTO job_history (job_id, event_type, old_status, new_status, note, created_at) "
+                         "VALUES (?, 'status_change', ?, 'rejected', ?, ?)",
+                         (job_id, status, MANDATE_NOTE.format(kept=kept), now))
+        conn.commit()
+    conn.close()
+    return [(job_id, kept) for job_id, kept, _ in moved]

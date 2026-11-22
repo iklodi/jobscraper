@@ -80,3 +80,39 @@ def test_a_company_matches_its_short_form_however_it_is_written():
     assert not dedupe.same_company(full, 'Example Air (EXA)')
     assert not dedupe.same_company('Example (AB)', 'Other (AB)'), 'two letters are too few to go on'
     assert not dedupe.same_company('', 'IEF')
+
+
+def recruiter_job(job_id, title, company, location, status, score, created='2026-01-10 03:00:00', flag=1):
+    db.add_job(job_id, title, company, location, 'text', 'x')
+    db.update_job_status(job_id, status)
+    conn = db.get_connection()
+    conn.execute('UPDATE jobs SET is_recruiter = ?, score = ?, created_at = ? WHERE job_id = ?',
+                 (flag, score, created, job_id))
+    conn.commit()
+    conn.close()
+
+
+def test_one_mandate_through_two_recruiters_keeps_the_better_copy(jobs):
+    title = 'Solution Architect Customer Platforms'
+    recruiter_job('1', title, 'Example Staffing AG', 'Bern (BE)', 'to_apply', 8.6)
+    recruiter_job('2', 'Solution Architect - Customer Platforms (m/w/d)', 'Other Recruiting', 'Bern',
+                  'to_apply', 8.8)
+    recruiter_job('3', title, 'Third Agency', 'Zurich', 'to_apply', 9.0)                 # another place
+    recruiter_job('4', title, 'Employer AG', 'Bern', 'to_apply', 9.5, flag=0)            # not a recruiter
+    recruiter_job('5', title, 'Late Agency', 'Bern', 'to_apply', 7.5, created='2026-06-01 03:00:00')
+    assert dedupe.sweep_recruiters(dry_run=True) == [('1', '2')]
+    assert dedupe.sweep_recruiters() == [('1', '2')]
+    assert [status(i) for i in '12345'] == ['rejected', 'to_apply', 'to_apply', 'to_apply', 'to_apply']
+    conn = db.get_connection()
+    note = conn.execute("SELECT note FROM job_history WHERE job_id = '1' AND new_status = 'rejected'").fetchone()[0]
+    conn.close()
+    assert note == 'Same mandate via another recruiter: #2'
+
+
+def test_recruiter_copies_follow_the_copy_applied_to(jobs):
+    recruiter_job('1', 'Senior Integration Architect', 'Example Staffing', 'Basel', 'applied', 7.0)
+    recruiter_job('2', 'Senior Integration Architect', 'Other Recruiting', 'Basel', 'approved', 9.0)
+    recruiter_job('3', 'Project Manager', 'Example Staffing', 'Basel', 'to_apply', 8.0)   # too common a title
+    recruiter_job('4', 'Project Manager', 'Other Recruiting', 'Basel', 'to_apply', 8.5)
+    assert dedupe.sweep_recruiters() == [('2', '1')]
+    assert status('3') == 'to_apply' and status('4') == 'to_apply'

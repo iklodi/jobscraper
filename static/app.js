@@ -1006,10 +1006,12 @@ function renderJobDetails(job) {
         
         <div class="detail-section">
             <h4>AI Reasoning</h4>
-            <p>${job.reasoning || 'No reasoning available.'}</p>
+            ${reasoningHtml(job.reasoning)}
             ${factorBreakdown(job)}
         </div>
         
+        ${jobChatHtml(job)}
+
         <div class="detail-section">
             <h4>Original Listing</h4>
             ${job.link
@@ -2361,4 +2363,149 @@ function writingStepsHtml(job) {
         return `<li class="${last ? 'step-current' : 'step-done'}">${last ? '⏳' : '✓'} ${esc(message)}`
             + ` <span class="step-time">${took(Math.max(0, until - at))}</span></li>`;
     }).join('');
+}
+
+
+// Ask about this job: a small chat in the detail view. The server stores each
+// job's conversation (job_chat_messages) and sends it to the model with every
+// question; this tab keeps a copy per job, loaded when the job is opened.
+const jobChats = {};
+
+async function loadJobChat(jobId) {
+    const chat = jobChats[jobId] = jobChats[jobId] || { turns: [] };
+    if (chat.loaded || chat.loading) return;
+    chat.loading = true;
+    try {
+        const res = await fetch(`/api/jobs/${encodeURIComponent(jobId)}/chat`);
+        if (res.ok) {
+            const stored = await res.json();
+            // Keep a question still waiting for its answer after the stored ones.
+            chat.turns = stored.concat(chat.waiting ? chat.turns.slice(-1) : []);
+            chat.loaded = true;
+        }
+    } catch (e) {}
+    chat.loading = false;
+    // Opening a job must not move the view down to the chat.
+    redrawJobChat(jobId, false);
+}
+
+function chatTextHtml(text) {
+    const esc = String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    return esc.replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/\n/g, '<br>');
+}
+
+function chatMessagesHtml(jobId) {
+    const chat = jobChats[jobId] || { turns: [] };
+    const when = t => t.created_at ? new Date(t.created_at.replace(' ', 'T')).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : '';
+    const turns = chat.turns.map(t => `<div class="chat-msg chat-${t.role}${t.error ? ' chat-error' : ''}">${chatTextHtml(t.content)}`
+        + ((t.model || t.created_at) && t.role === 'assistant'
+            ? `<div class="chat-model">${chatTextHtml([t.model, when(t)].filter(Boolean).join(' · '))}</div>` : '')
+        + '</div>');
+    if (chat.loading && !chat.turns.length) return '<div class="chat-empty">Loading the conversation…</div>';
+    if (chat.waiting) turns.push('<div class="chat-msg chat-assistant chat-waiting">Thinking…</div>');
+    return turns.join('') || '<div class="chat-empty">Ask anything about this job: the fit, the gaps the scorer saw, what to stress in an interview, how to answer a form question. The advert, the scoring, notes, history, the documents and your CV and dossier are sent with it.</div>';
+}
+
+function jobChatHtml(job) {
+    const id = job.job_id.replace(/'/g, "\\'");
+    const chat = jobChats[job.job_id];
+    if (!chat || !chat.loaded) setTimeout(() => loadJobChat(job.job_id));
+    return `<div class="detail-section job-chat">
+        <h4>Ask about this job${chat && chat.turns.length ? ` <button class="btn btn-small chat-clear" onclick="clearJobChat('${id}')">Clear</button>` : ''}</h4>
+        <div class="chat-messages" id="chat-messages">${chatMessagesHtml(job.job_id)}</div>
+        <form class="chat-form" onsubmit="event.preventDefault(); askAboutJob('${id}')">
+            <textarea id="chat-input" rows="2" placeholder="e.g. What would they ask me in the interview?"
+                oninput="(jobChats['${id}'] = jobChats['${id}'] || { turns: [] }).draft = this.value"
+                onkeydown="if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); askAboutJob('${id}'); }"
+                ${chat && chat.waiting ? 'disabled' : ''}>${chat && chat.draft ? chat.draft.replace(/</g, '&lt;') : ''}</textarea>
+            <button type="submit" class="btn btn-primary" ${chat && chat.waiting ? 'disabled' : ''}>Ask</button>
+        </form>
+    </div>`;
+}
+
+function redrawJobChat(jobId, focus = true) {
+    const box = document.getElementById('chat-messages');
+    const section = box && box.closest('.job-chat');
+    if (!section || currentJobId() !== jobId) return;
+    const job = findJob(jobId) || { job_id: jobId };
+    section.outerHTML = jobChatHtml(job);
+    const fresh = document.getElementById('chat-messages');
+    if (fresh) fresh.scrollTop = fresh.scrollHeight;
+    const input = document.getElementById('chat-input');
+    if (focus && input && !input.disabled) input.focus();
+}
+
+function currentJobId() {
+    return decodeURIComponent((location.hash.match(/job=([^&]+)/) || [])[1] || '');
+}
+
+window.clearJobChat = async function(jobId) {
+    if (!confirm('Delete this conversation? It cannot be brought back.')) return;
+    try {
+        const res = await fetch(`/api/jobs/${encodeURIComponent(jobId)}/chat`, { method: 'DELETE' });
+        if (!res.ok) throw new Error(res.statusText);
+        jobChats[jobId] = { turns: [], loaded: true };
+    } catch (e) {
+        alert('Could not delete the conversation: ' + e.message);
+    }
+    redrawJobChat(jobId);
+};
+
+window.askAboutJob = async function(jobId) {
+    const input = document.getElementById('chat-input');
+    const question = (input?.value || '').trim();
+    const chat = jobChats[jobId] = jobChats[jobId] || { turns: [] };
+    if (!question || chat.waiting) return;
+    chat.turns.push({ role: 'user', content: question });
+    chat.waiting = true;
+    chat.draft = '';
+    redrawJobChat(jobId);
+    try {
+        const res = await fetch(`/api/jobs/${encodeURIComponent(jobId)}/ask`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ question })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.answer) throw new Error(data.error || res.statusText);
+        chat.turns.push({ role: 'assistant', content: data.answer, model: data.model || '',
+                          created_at: new Date().toISOString() });
+    } catch (e) {
+        chat.turns.push({ role: 'assistant', content: 'Could not get an answer: ' + e.message, error: true });
+    }
+    chat.waiting = false;
+    redrawJobChat(jobId);
+};
+
+
+// The scorer's reasoning: "Pros:" and "Cons:" with "- " points under each,
+// then any other remark as paragraphs. Reasonings written before that shape
+// are one paragraph and show as one.
+function reasoningHtml(text) {
+    if (!text || !String(text).trim()) return '<p>No reasoning available.</p>';
+    const esc = t => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const out = [];
+    let list = null;
+    const flush = () => {
+        if (list) out.push(`<ul class="reasoning-list">${list.join('')}</ul>`);
+        list = null;
+    };
+    for (const raw of String(text).split('\n')) {
+        const line = raw.trim().replace(/\*\*/g, '');
+        if (!line) { flush(); continue; }
+        const head = line.match(/^(Pros|Cons)\s*:?$/i);
+        const item = line.match(/^[-•*]\s+(.*)$/);
+        if (head) {
+            flush();
+            const name = head[1].toLowerCase();
+            out.push(`<h5 class="reasoning-head reasoning-${name}">${name === 'pros' ? 'Pros' : 'Cons'}</h5>`);
+        } else if (item) {
+            (list = list || []).push(`<li>${esc(item[1])}</li>`);
+        } else {
+            flush();
+            out.push(`<p>${esc(line)}</p>`);
+        }
+    }
+    flush();
+    return out.join('');
 }

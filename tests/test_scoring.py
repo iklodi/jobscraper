@@ -91,7 +91,7 @@ def test_only_a_hard_rule_rules_a_job_out(scorer, monkeypatch):
     assert scorer(answer(factors=flat(45), rule_reason='CTO role - not wanted'))['score'] == 9.0, \
         'other rules are factors'
     result = scorer(answer(rule_reason='Already applied'))
-    assert result['score'] == 1.0 and result['reasoning'] == 'Already applied. Strong fit.'
+    assert result['score'] == 1.0 and result['reasoning'] == 'Strong fit.\n\nAlready applied.'
     monkeypatch.setenv('HARD_RULES', '')
     assert scorer(answer(factors=flat(45), rule_reason='Already applied'))['score'] == 9.0
 
@@ -102,7 +102,7 @@ def test_a_broken_location_rule_zeroes_the_location_factor_only(scorer, monkeypa
     assert result['factors']['location'] == 0 and result['factors']['role_fit'] == 45
     # strict-model doubles: 45 x 2 on 80 of the 100 default weight points.
     assert result['score'] == 7.2
-    assert result['reasoning'].startswith('Location mismatch: on-site in Spain: location 0.')
+    assert result['reasoning'].endswith('\n\nLocation mismatch: on-site in Spain: location 0.')
 
 
 def test_fit_matches_the_pass_share_at_one_mark(weights, monkeypatch):

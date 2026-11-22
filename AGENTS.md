@@ -216,7 +216,12 @@ Switzerland" is "Example" for a candidate in Switzerland; `COMPANY_ALIASES` in `
 Job-Room as a re-lister. `sweep()` runs nightly after the
 sources: in each group of copies the one furthest along is kept, and a copy
 still waiting, or approved when the advert was already applied to through
-another copy, moves to Rejected with "Duplicate of #id".
+another copy, moves to Rejected with "Duplicate of #id". `sweep_recruiters()`
+runs after scoring (which sets the recruiter flag): one mandate advertised by
+several recruiters - the same title (three words or more) in the same town,
+added within `MANDATE_DAYS` of each other - keeps the copy furthest along,
+then the best scored; the others move to Rejected with "Same mandate via
+another recruiter: #id".
 
 ### `main.py` — the nightly controller
 Full mode also runs the LinkedIn searches; safe mode does not. Both then read the job-alert
@@ -259,6 +264,10 @@ only `HARD_RULES` reasons (default "Already applied", "Blacklisted company")
 set 1. An advert open only to UAE or Saudi nationals (`nationals_only`: "UAEN",
 "UAE National", "Emirati", "Saudi National" in the title, or an explicit
 "... nationals only" in the text) is set to 1 in code, reason "Nationals only". The move penalty applies only to old-style answers without factors.
+The reasoning is asked for as "Pros:" and "Cons:" lists of "- " points, then
+any other remark; what the code adds (a broken location rule, a rule-out, the
+move penalty) goes after them as its own paragraph (`with_note`), and
+`reasoningHtml` in `app.js` draws the lists.
 The factors and the model are stored (`factor_scores`, `scored_by`) and
 shown in the job's detail view. Keep the factor scale and the weights apart:
 a model's grading bias belongs in its weight set (`scoring_weights.yaml`
@@ -446,6 +455,17 @@ when `jobs.db` or its WAL changes (about a second; the dashboard builds it at
 start). The board shows the results in their columns and hides empty ones
 (`searchActive`/`searchJobs` in `app.js`); a job only the search found
 (archived) is never added to `allJobs`.
+
+### `job_chat.py` — Ask about this job
+The detail view's chat (`/api/jobs/<id>/ask`). Each question goes to
+`llm.chat_json(task='writing')` with `prompts/ask_prompt.txt`, the candidate's
+CV and dossier (the cached start), and the job whole: every field, the
+reasoning and factors, notes, history, the advert and the text of the
+documents written for it (`documents`: each .docx, or the PDF when there is no
+.docx), and the conversation so far (last `MAX_TURNS`). Conversations are
+stored per job in `job_chat_messages` - a question with its answer, never a
+question no model answered - shown when the job is opened
+(`GET /api/jobs/<id>/chat`) and kept until Clear (`DELETE`).
 
 ### `app.py` / `static/app.js` / `templates/index.html`
 Flask dashboard. Columns: Pending Eval (`new`), To Do, Approved, Applied,

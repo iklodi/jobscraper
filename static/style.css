@@ -975,3 +975,52 @@ h1 {
     .search-panel input[type=number] { width: 100%; }
 }
 .btn-small { padding: 4px 10px; font-size: 0.8rem; }
+
+/* Ask about this job: the detail view's chat (job_chat.py). */
+.job-chat h4 { display: flex; align-items: center; justify-content: space-between; }
+.chat-clear { text-transform: none; letter-spacing: 0; }
+.chat-messages {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    max-height: 360px;
+    overflow-y: auto;
+    padding: 0.25rem 0.25rem 0.5rem 0;
+    margin-bottom: 0.5rem;
+}
+.chat-msg {
+    max-width: 88%;
+    padding: 0.5rem 0.75rem;
+    border-radius: 10px;
+    font-size: 0.88rem;
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+}
+.chat-user { align-self: flex-end; background: rgba(59, 130, 246, 0.25); color: var(--text-primary); border-bottom-right-radius: 3px; }
+.chat-assistant { align-self: flex-start; background: rgba(255, 255, 255, 0.06); color: var(--text-primary); border-bottom-left-radius: 3px; }
+.chat-error { color: #fca5a5; }
+.chat-waiting { font-style: italic; color: var(--text-secondary); }
+.chat-model { margin-top: 0.3rem; font-size: 0.7rem; color: var(--text-secondary); }
+.chat-empty { font-size: 0.82rem; color: var(--text-secondary); line-height: 1.45; }
+.chat-form { display: flex; gap: 0.5rem; align-items: flex-end; }
+.chat-form textarea {
+    flex: 1;
+    min-width: 0;
+    resize: vertical;
+    padding: 8px 10px;
+    border-radius: 8px;
+    border: 1px solid var(--glass-border);
+    background: rgba(0, 0, 0, 0.2);
+    color: var(--text-primary);
+    font: inherit;
+    font-size: 0.88rem;
+}
+.chat-form textarea:focus { outline: none; border-color: var(--accent); }
+
+
+/* The scorer's reasoning: Pros and Cons lists, then remarks. */
+.reasoning-head { margin: 12px 0 4px; font-size: 0.9rem; font-weight: 600; }
+.reasoning-pros { color: #4ade80; }
+.reasoning-cons { color: #f87171; }
+.reasoning-list { margin: 0 0 8px; padding-left: 20px; }
+.reasoning-list li { margin: 3px 0; line-height: 1.45; }

@@ -214,6 +214,18 @@ def init_db():
             processed_at TIMESTAMP
         )
     ''')
+    # The detail view's "Ask about this job" conversations (job_chat.py).
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS job_chat_messages (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            job_id TEXT NOT NULL,
+            role TEXT NOT NULL,
+            content TEXT NOT NULL,
+            model TEXT,
+            created_at TIMESTAMP
+        )
+    ''')
+    cursor.execute('CREATE INDEX IF NOT EXISTS job_chat_messages_job ON job_chat_messages (job_id, id)')
     # LinkedIn's application-status emails already applied (outcomes.py, #19).
     cursor.execute('''
         CREATE TABLE IF NOT EXISTS outcome_emails (

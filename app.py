@@ -353,6 +353,28 @@ def update_status(job_id):
 
     return jsonify({'success': True, 'status': new_status, 'generating': generating})
 
+@app.route('/api/jobs/<job_id>/chat', methods=['GET', 'DELETE'])
+def job_chat_messages(job_id):
+    """The job's stored "Ask about this job" conversation; DELETE clears it."""
+    import job_chat
+    if request.method == 'DELETE':
+        return jsonify({'deleted': job_chat.clear(job_id)})
+    return jsonify(job_chat.messages(job_id))
+
+@app.route('/api/jobs/<job_id>/ask', methods=['POST'])
+def ask_about_job(job_id):
+    """The detail view's chat: a question about this job, answered from the
+    job whole, the candidate's CV and dossier and the stored conversation,
+    and stored with its answer (job_chat.py)."""
+    import importlib
+    import job_chat
+    importlib.reload(job_chat)
+    data = request.json or {}
+    result = job_chat.ask(job_id, data.get('question'))
+    if 'error' in result:
+        return jsonify(result), 404 if result['error'] == 'No such job.' else 400 if result['error'] == 'Ask a question.' else 502
+    return jsonify(result)
+
 @app.route('/api/tracks', methods=['GET'])
 def get_tracks():
     """The track names from search_criteria.md, for the board's track filter."""

@@ -40,7 +40,7 @@ def test_a_broken_rule_caps_the_score_whatever_the_model_said(rules, monkeypatch
     result = evaluate.evaluate_job(None, None, 'Role', 'Example AG', 'Geneva (On-site)', 'text',
                                    'cv', [], 'rules', False)
     assert result['score'] == 2
-    assert result['reasoning'].startswith('Location mismatch: on-site in GE. Exceptional fit.')
+    assert result['reasoning'] == 'Exceptional fit.\n\nLocation mismatch: on-site in GE.'
 
 
 def test_only_real_applications_at_the_same_company_are_listed(tmp_path, monkeypatch):
@@ -123,7 +123,7 @@ def test_the_penalty_comes_off_the_score_and_says_so(penalties, monkeypatch):
     monkeypatch.setattr(evaluate, 'get_tracks', lambda: [])
     result = evaluate.evaluate_job(None, None, 'Role', 'Example Ltd', 'London', 'text', 'cv', [], 'rules', False)
     assert result['score'] == 8
-    assert result['reasoning'] == 'A move to United Kingdom: -1 (fit 9.00). Strong fit.'
+    assert result['reasoning'] == 'Strong fit.\n\nA move to United Kingdom: -1 (fit 9.00).'
 
 
 def test_a_broken_rule_is_not_penalised_twice(penalties):
@@ -244,4 +244,4 @@ def test_nationals_only_adverts_score_1():
                 ('Enterprise Architect', 'Our Saudi national transformation strategy.')]
     assert not any(evaluate.nationals_only(t, d) for t, d in ordinary)
     result = evaluate.rule_out({'score': 8.2, 'reasoning': 'Strong fit.'}, evaluate.NATIONALS_ONLY_REASON)
-    assert result['score'] == 1.0 and result['reasoning'] == 'Nationals only. Strong fit.'
+    assert result['score'] == 1.0 and result['reasoning'] == 'Strong fit.\n\nNationals only.'

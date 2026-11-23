@@ -73,3 +73,20 @@ def test_refuses_bad_requests(board, body):
     client, _ = board
     assert client.post('/api/jobs/bulk', json=body).status_code == 400
     assert statuses()['1'] == 'to_apply'
+
+
+def test_reevaluating_never_takes_a_job_off_to_do(board, monkeypatch):
+    """A new score informs: below the bar, a To Do job stays; a discarded job
+    that now passes moves up; one whose scoring fails goes back where it was."""
+    import app as dashboard
+    import evaluate
+    monkeypatch.setattr('importlib.reload', lambda module: module)
+    filed = {'1': 'scored', '2': 'to_apply', '4': 'evaluating'}
+    monkeypatch.setattr(evaluate, 'evaluate_single_job',
+                        lambda job_id, instructions: db.update_job_status(job_id, filed[job_id]))
+    db.update_job_status('2', 'scored')
+    for job_id, prior in [('1', 'to_apply'), ('2', 'scored'), ('4', 'failed')]:
+        db.update_job_status(job_id, 'evaluating')
+        dashboard.bg_reevaluate(job_id, None, prior)
+    now = statuses()
+    assert (now['1'], now['2'], now['4']) == ('to_apply', 'to_apply', 'failed')

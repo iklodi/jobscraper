@@ -29,7 +29,7 @@ If you use full mode anyway, keep what it does on your account to a minimum:
 - **One results page per search** (`LINKEDIN_SEARCH_PAGES=1`, the default).
   Each extra page is another search on your account.
 - **Let the other sources do the rest.** Job-alert emails, Adzuna and
-  employers' own job feeds bring many jobs without touching your account.
+  employers' own job feeds and listing pages bring many jobs without touching your account.
 
 This lowers how much the tool does on your account. It does not make it
 permitted, and it does not remove the risk.
@@ -42,7 +42,7 @@ any employer or applicant-tracking system it interacts with.
 For this reason the sample configuration starts in **safe mode**
 (`JOBSCRAPER_MODE=safe`). In safe mode it never automates your logged-in
 account. New jobs come from job-alert emails, Adzuna's job API, employers'
-own job feeds and the adverts you add, and job descriptions are read from
+own job feeds and listing pages, and the adverts you add, and job descriptions are read from
 public job pages with no session attached. Applications are filled in
 a separate browser that is blocked from reaching LinkedIn, starting from the
 employer's own page - which, for a job that came from LinkedIn, you paste in
@@ -71,10 +71,12 @@ you use the tool.
 To score jobs and write documents, the tool sends your career dossier, your CV
 text, your profile answers and job descriptions to **the AI providers you
 configure**: Infomaniak, Anthropic (Claude), Google (Gemini) or Groq. Their own terms and privacy
-policies apply. If you configure Adzuna, your search keywords and locations are
+policies apply. A question in a job's **Ask about this job** chat is sent the
+same way, with that job's notes, history and the documents written for it. If you configure Adzuna, your search keywords and locations are
 sent to its API, and its terms apply to the jobs it returns. If you enable Job-Room (`JOBROOM_ENABLED`, only with SECO's permission), your search keywords are sent to its job service. Employer job feeds
 (`companies.yaml`) are read anonymously; nothing about you is sent to them,
-and neither is anything to the sites of job links you queue. If you set
+and neither is anything to the sites of job links you queue or of the listing
+pages you watch, which are read only as far as their robots.txt allows. If you set
 `DECLINE_FOLDER`, the text of the emails you file there is sent to Infomaniak
 or Anthropic (whichever you configure; never Gemini or Groq) to be read. Job-alert emails are marked read only if you set
 `IMAP_MARK_READ`; no email is ever moved or deleted. Screenshots, generated documents and the database stay local.

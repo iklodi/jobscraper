@@ -1,6 +1,7 @@
 import db
 import os
 import json
+import re
 import datetime
 from docx import Document
 from docx.shared import Pt
@@ -100,6 +101,35 @@ def track_vocabulary(job_id):
               "from what the Career Dossier actually contains.\n")
 
 
+def fit_pros(reasoning):
+    """The points under "Pros:" in the scorer's reasoning. The Cons and any
+    remark after the lists are never passed on: a letter must not start
+    defending gaps the employer has not raised."""
+    pros, inside = [], False
+    for line in (reasoning or '').splitlines():
+        line = line.strip().replace('**', '')
+        if re.fullmatch(r'(pros|cons)\s*:?', line, re.I):
+            inside = line.lower().startswith('pros')
+        elif inside and re.match(r'[-•*]\s+', line):
+            point = re.sub(r'^[-•*]\s+', '', line)
+            if point.lower().rstrip('.') != 'none':
+                pros.append(point)
+        elif line:
+            inside = False
+    return pros
+
+
+def fit_hints(reasoning):
+    """The prompt block that hands the writer the scorer's Pros, or ''."""
+    pros = fit_pros(reasoning)
+    if not pros:
+        return ''
+    return ("\nWHY THIS JOB FITS ME, from my own screening of the advert (the notes address me as \"you\"). "
+            "Treat them as hints for what to bring forward in the summary and the letter. Use a point only "
+            "where my CV and dossier support it, say it in my own words, and never mention a screening, "
+            "a score or these notes:\n" + '\n'.join(f'- {p}' for p in pros) + '\n')
+
+
 def generate_tailored_texts(groq_client, gemini_client, job, cv_text, dossier_text, custom_instructions=None,
                             cl_language=None, norms_text=''):
     job_id, title, company, location, description, link, score, reasoning, status, created_at, is_promoted, estimated_salary, is_recruiter, hiring_manager_name, jd_language, application_notes = job
@@ -143,6 +173,7 @@ def generate_tailored_texts(groq_client, gemini_client, job, cv_text, dossier_te
                             .replace('{language_instruction}', language_instruction) \
                             .replace('{track_instruction}', track_instruction) \
                             .replace('{recruiter_fact}', recruiter_fact) \
+                            .replace('{fit_hints}', fit_hints(reasoning)) \
                             .replace('{cv_norms}', norms_text)
     # The CV and dossier are the same for every job: the cacheable start.
     cache_prefix = prompt_template[:prompt_template.index("I am applying for the '{title}'")] \
@@ -165,9 +196,19 @@ def generate_tailored_texts(groq_client, gemini_client, job, cv_text, dossier_te
                         '(see the log above for each one\'s error).')
 
     # Aggressive post-processing fallback just in case the AI ignores the prompt
-    result['cv_summary'] = result['cv_summary'].replace('—', ' - ').replace('–', ' - ')
-    result['cover_letter_body'] = result['cover_letter_body'].replace('—', ' - ').replace('–', ' - ')
+    for key in ('cv_summary', 'cover_letter_body'):
+        result[key] = no_semicolons(result[key].replace('—', ' - ').replace('–', ' - '))
+    for item in result.get('cv_replacements') or []:
+        if isinstance(item, dict) and isinstance(item.get('new'), str):
+            item['new'] = no_semicolons(item['new'])
     return result
+
+
+def no_semicolons(text):
+    """The candidate never writes semicolons: one between two clauses becomes
+    a full stop and a capital, any other a comma."""
+    text = re.sub(r'\s*;[ \t]+(\w)', lambda m: '. ' + m.group(1).upper(), text or '')
+    return re.sub(r'\s*;', ',', text)
 
 def extract_text(file_path):
     doc = Document(file_path)
@@ -498,6 +539,7 @@ def translate_texts(items, language):
             "names, e-mail addresses, phone numbers, URLs, dates and numbers, and anything in square "
             "brackets such as [COMPANY].\n"
             "- Translate place names and country names into their usual form in the target language.\n"
+            "- Never use a semicolon: end the sentence, or use a comma.\n"
             "- Use the vocabulary of a professional CV in that language. Keep punctuation, a trailing "
             "colon and capitalisation style. A string that needs no translation comes back as it is.\n\n"
             + json.dumps(batch, ensure_ascii=False))

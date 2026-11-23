@@ -8,7 +8,7 @@
     <link rel="icon" href="{{ url_for('static', filename='favicon-32.png') }}" sizes="32x32" type="image/png">
     <link rel="apple-touch-icon" href="{{ url_for('static', filename='apple-touch-icon.png') }}">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+    <link rel="stylesheet" href="{{ static_v('style.css') }}">
 </head>
 <body>
     <div class="background-blob blob-1"></div>
@@ -327,6 +327,6 @@
     </div>
 
     <script>window.SALARY_CURRENCY = {{ salary_currency|default('EUR')|tojson }};</script>
-    <script src="{{ url_for('static', filename='app.js') }}"></script>
+    <script src="{{ static_v('app.js') }}"></script>
 </body>
 </html>

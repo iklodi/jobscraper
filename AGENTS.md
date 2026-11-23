@@ -28,8 +28,13 @@ use are in [README.md](README.md); this file is how it works and what not to bre
 - **Driving a live LinkedIn application is the candidate's call.** It spends
   their session and their draft; stubs are fine without asking.
 - **The dashboard is long-lived** (a LaunchAgent on macOS). The worker modules
-  it calls are reloaded before each run, but a change to `app.py` itself needs
-  the dashboard restarted.
+  it calls are reloaded before each run, but `db.py` is not, nor `app.py`, the
+  templates or `.env`: a change to any of those needs the dashboard restarted
+  (a new `db` function called from a reloaded worker otherwise fails with an
+  AttributeError). Never restart it while a run, a filled form or a document
+  being written depends on it. Static files carry their modification time in
+  the address (`static_v` in `app.py`), so a reload of the page picks up a
+  changed `app.js` or `style.css`.
 - `dashboard.log`, `cron.log`, `progress.json`, `last_run.json` and `jobs.db*`
   are runtime files, not source.
 
@@ -216,7 +221,9 @@ Switzerland" is "Example" for a candidate in Switzerland; `COMPANY_ALIASES` in `
 Job-Room as a re-lister. `sweep()` runs nightly after the
 sources: in each group of copies the one furthest along is kept, and a copy
 still waiting, or approved when the advert was already applied to through
-another copy, moves to Rejected with "Duplicate of #id". `sweep_recruiters()`
+another copy, moves to Rejected with "Duplicate of #id". A copy under a
+re-lister's name joins the employer's copy of that title when exactly one
+employer has it. `sweep_recruiters()`
 runs after scoring (which sets the recruiter flag): one mandate advertised by
 several recruiters - the same title (three words or more) in the same town,
 added within `MANDATE_DAYS` of each other - keeps the copy furthest along,
@@ -226,9 +233,12 @@ another recruiter: #id".
 ### `main.py` — the nightly controller
 Full mode also runs the LinkedIn searches; safe mode does not. Both then read the job-alert
 emails (when IMAP is configured), fetch descriptions logged out and retire
-the ones that never came (`expire_stale`), run the Adzuna and (when enabled)
+the ones that never came (`expire_stale`), read the employers' alerts and the
+watched listing pages, run the Adzuna and (when enabled)
 Job-Room searches and the employer feeds, read the queued links, sweep duplicates, read LinkedIn's
-status emails and the decline folder, score, and email the summary. Each step
+status emails and the decline folder, score, sweep recruiters' copies of one
+mandate, and email the summary. The search optimiser opens and closes the run
+(`start_run` / `apply_pending` first, `finish_run` after scoring). Each step
 is wrapped: one that fails (a crashed LinkedIn tab, a refused feed) is noted
 in the summary and the rest still run. `--no-scrape` skips every source.
 **It does not generate documents**: that waits for an explicit Approve on the
@@ -293,13 +303,18 @@ on-site Geneva role compliant and scored it 9. A job abroad in one of the
 (its pay estimate as one annual figure, converted to `SALARY_CURRENCY`)
 reaches `RELOCATION_MIN_SALARY`. For old-style answers only, a job that
 passes but means a move loses points (`location_penalty`): `RELOCATION_PENALTY`
-outside `HOME_COUNTRY`, `REGION_MOVE_PENALTY` outside `HOME_REGIONS`; the reasoning starts
+outside `HOME_COUNTRY`, `REGION_MOVE_PENALTY` outside `HOME_REGIONS`; the reasoning ends
 "A move to <country>: -1 (fit 9)". The facts are stored (`work_arrangement`,
 `country`, `region`), and `python evaluate.py --move-penalty` applies the
 penalty once to To Do jobs scored before it. The "already applied" list
 holds only real applications (Applied, Interviewing, Offer, Declined, or Rejected after
 Applied) at the job's own company: the full list, with every hand-rejected
 job in it, was 40,000+ characters that buried the rules.
+
+A location starting "Fully" is a misread "Fully Remote" (boards map it to the
+village of Fully, Valais): `db.clean_location` stores it as "Fully remote"
+(`add_job`, and `init_db` for any other path), and `evaluate_job` tells the
+model so and sets `work_arrangement` to remote and the region to none.
 
 It also files every job under one of the search tracks (`track`). The model
 answers with a name, and `normalise_track` keeps only a configured one, else
@@ -337,7 +352,9 @@ Monsieur," unless the advert gives the title), never "Liebe/Lieber" in
 German. A
 failed CV translation leaves it in English with a note in the job's history.
 The scorer's recruiter flag goes in as a fact (`{recruiter_fact}`), so the letter
-never writes to an agency as if it were the employer. The job's track and its description go into the prompt, so a business
+never writes to an agency as if it were the employer. The scorer's Pros go in
+as hints for emphasis (`fit_hints`); its Cons and remarks never do. Semicolons are ruled out in the prompt and removed in code
+(`no_semicolons`). The job's track and its description go into the prompt, so a business
 analyst application reads like one (`track_vocabulary`). A country's own
 spelling is applied in code (`locales` `spelling`): German documents for a
 Swiss job use ss, never ß.
@@ -476,7 +493,10 @@ modification, newest first, unless its sort control (added to every column by
 or salary. Salary sorts on `salary_annual`, the scorer's annual figure in
 `SALARY_CURRENCY`; `python evaluate.py --salary-figures` fills it for jobs
 scored before it was stored, else the board reads the estimate's text. Every
-column has Clear filters (its text and score filters). There is no
+column has Clear filters (its text and score filters). The detail view of a
+discarded job (`rejected` or `scored`) has Approve, which writes the documents
+like any approval; the chat's input takes focus only after a question, so the
+view opens at its top. There is no
 clear-the-column button: Select all and a bulk move do that. Every card has a checkbox; "Select all" takes the
 cards on screen (not those a filter hides or behind Load More), and while any
 are selected the column offers its moves in a menu (`BULK_ACTIONS` in
@@ -515,7 +535,10 @@ what the next run will search for.
 `applied`, `interviewing` and `declined` record a person's decision
 (`db.PROTECTED_STATUSES`). Re-evaluating, regenerating or re-adding a job by
 link must leave it in one of those — a new score informs, it does not undo an
-application.
+application. Re-evaluating from the dashboard also never takes a job off To
+Do or out of Failed (`app.KEPT_ON_REEVALUATE`), and a scoring that fails puts
+the job back where it was; a discarded job that now passes still moves up to
+To Do. Only the nightly scoring of a new advert files by score.
 
 ## Models
 

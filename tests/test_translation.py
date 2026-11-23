@@ -214,3 +214,32 @@ def test_regenerating_shows_its_steps(tmp_path, monkeypatch):
                                                         'Translating the CV into French']
     after = client.get('/api/jobs/1').get_json()
     assert after['writing_assets'] is False and after['writing_steps'] == []
+
+
+def test_semicolons_never_reach_a_document(monkeypatch):
+    assert generator.no_semicolons('I led it; however, it grew. A ; b;c') == 'I led it. However, it grew. A. B,c'
+    monkeypatch.setattr(generator.llm, 'chat_json', lambda prompt, schema, **kw: {
+        'cv_summary': 'Architect; advisor.', 'cv_replacements': [{'old': 'x', 'new': 'Led teams; built tools'}],
+        'cv_removals': [], 'cover_letter_body': 'I apply; I fit.', 'company_hq': 'h', 'display_company': 'd'})
+    job = ('1', 'Role', 'Example AG', 'Bern', 'desc', 'x', 8, '', 'approved', '', 0, '', 0, None, 'English', '')
+    texts = generator.generate_tailored_texts(None, None, job, 'cv', 'dossier')
+    assert ';' not in texts['cv_summary'] + texts['cover_letter_body'] + texts['cv_replacements'][0]['new']
+    assert texts['cover_letter_body'] == 'I apply. I fit.'
+
+
+def test_only_the_scorers_pros_reach_the_writer(monkeypatch):
+    reasoning = ('Pros:\n- Fits your EA track\n- French is required and you are C1\n\n'
+                 'Cons:\n- No banking background\n\nThe salary is a guess.\n\nNationals only.')
+    assert generator.fit_pros(reasoning) == ['Fits your EA track', 'French is required and you are C1']
+    assert generator.fit_hints('One old paragraph of reasoning.') == ''
+    assert generator.fit_hints('Pros:\n- None\nCons:\n- Far away') == ''
+    seen = []
+    monkeypatch.setattr(generator.llm, 'chat_json', lambda prompt, schema, **kw: seen.append((prompt, kw)) or {
+        'cv_summary': 's', 'cv_replacements': [], 'cv_removals': [], 'cover_letter_body': 'b',
+        'company_hq': 'h', 'display_company': 'd'})
+    job = ('1', 'Role', 'Example AG', 'Bern', 'desc', 'x', 8, reasoning, 'approved', '', 0, '', 0, None,
+           'English', '')
+    generator.generate_tailored_texts(None, None, job, 'cv', 'dossier')
+    prompt, kw = seen[0]
+    assert '- Fits your EA track' in prompt and 'banking' not in prompt and 'salary is a guess' not in prompt
+    assert 'Fits your EA track' not in kw.get('cache_prefix', ''), 'job-specific text stays out of the cached start'

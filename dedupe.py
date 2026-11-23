@@ -139,6 +139,16 @@ def sweep(dry_run=False):
         key = (title_key(title), company_key(company))
         if all(key):
             groups.setdefault(key, []).append((job_id, status, str(created or '')))
+    # A copy under a re-lister's name ("Jobup") belongs with the employer's
+    # own copy of that title - when exactly one employer has it; with two,
+    # there is no telling whose advert the board passed on.
+    employers = {}
+    for title, company in groups:
+        if company not in RELISTERS:
+            employers.setdefault(title, []).append(company)
+    for title, company in [key for key in groups if key[1] in RELISTERS]:
+        if len(employers.get(title, ())) == 1:
+            groups[(title, employers[title][0])] += groups.pop((title, company))
     rank = {s: i for i, s in enumerate(KEEP_ORDER)}
     moved = []
     for copies in groups.values():

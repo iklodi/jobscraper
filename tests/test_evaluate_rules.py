@@ -3,6 +3,7 @@ import pytest
 
 import db
 import evaluate
+import scoring
 
 
 @pytest.fixture
@@ -245,3 +246,26 @@ def test_nationals_only_adverts_score_1():
     assert not any(evaluate.nationals_only(t, d) for t, d in ordinary)
     result = evaluate.rule_out({'score': 8.2, 'reasoning': 'Strong fit.'}, evaluate.NATIONALS_ONLY_REASON)
     assert result['score'] == 1.0 and result['reasoning'] == 'Strong fit.\n\nNationals only.'
+
+
+def test_a_fully_location_is_a_fully_remote_job(monkeypatch):
+    """"Fully Remote" arrives as the village of Fully; it is scored as remote."""
+    import db
+    for place in ('Fully', 'Fully (Remote)', 'Fully, Valais, Switzerland (Remote)', 'fully remote'):
+        assert db.clean_location(place) == 'Fully remote'
+    assert db.clean_location('Fullinsdorf, Switzerland') == 'Fullinsdorf, Switzerland'
+    seen = {}
+
+    def ask(groq, gemini, title, company, location, *rest):
+        seen['location'] = location
+        return {'factors': dict.fromkeys(scoring.FACTORS, 80), 'rule_reason': None, 'reasoning': 'Fit.',
+                'work_arrangement': 'on-site', 'country': 'Switzerland', 'region': 'Valais'}
+    monkeypatch.setattr(evaluate, '_ask_evaluator', ask)
+    monkeypatch.setattr(evaluate, 'get_tracks', lambda: [])
+    monkeypatch.setenv('HOME_COUNTRY', 'Switzerland')
+    monkeypatch.setenv('ONSITE_REGIONS', 'Vaud')
+    result = evaluate.evaluate_job(None, None, 'Architect', 'Example AG', 'Fully, Valais, Switzerland (Remote)',
+                                   'text', 'cv', [], '', False)
+    assert seen['location'].startswith('Fully remote') and 'Valais' not in seen['location']
+    assert result['work_arrangement'] == 'remote' and result['region'] is None
+    assert 'Location mismatch' not in result['reasoning'] and result['factors']['location'] == 80

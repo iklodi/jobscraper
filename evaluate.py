@@ -374,13 +374,25 @@ def get_gemini_client():
         return None
     return genai.Client(api_key=api_key)
 
+# What the model is told for a job whose location field read "Fully Remote"
+# and reached us as the village of Fully (db.clean_location).
+FULLY_REMOTE_LOCATION = ('Fully remote - the job is done from anywhere and is tied to no town or region. '
+                         '(The location field said "Fully Remote"; it does not mean Fully in Switzerland.)')
+
+
 def evaluate_job(groq_client, gemini_client, job_title, job_company, job_location, job_desc, cv_text, previous_applications, rules_text, is_promoted, custom_instructions=None):
     """Score one job: the model's verdict, then the hard location rules on top."""
     if previous_applications and isinstance(previous_applications[0], tuple):
         previous_applications = applications_at(job_company, previous_applications, job_desc)
+    remote = db.is_fully_remote(job_location)
+    if remote:
+        job_location = FULLY_REMOTE_LOCATION
     result = _ask_evaluator(groq_client, gemini_client, job_title, job_company, job_location, job_desc,
                             cv_text, previous_applications, rules_text, is_promoted, custom_instructions)
     if result:
+        if remote:
+            # Whatever the model made of it: remote, and in no region.
+            result['work_arrangement'], result['region'] = 'remote', None
         result['track'] = normalise_track(result.get('track'), get_tracks())
         apply_factors(result, llm.answered_by()[1])
         if nationals_only(job_title, job_desc):

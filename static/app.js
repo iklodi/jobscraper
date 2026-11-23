@@ -866,6 +866,12 @@ function renderJobDetails(job) {
                 ${fillNowButton(job.job_id)}
                 <button class="btn btn-primary" style="background-color: #22c55e; border-color: #22c55e;" onclick="changeJobStatus('${job.job_id}', 'approved')">Return to Approved</button>
             `;
+        } else if (['rejected', 'scored'].includes(job.status)) {
+            // A discarded job the candidate wants after all: straight to
+            // Approved, where its documents are written.
+            contextButtonsHtml = `
+                <button class="btn btn-primary" style="background-color: #22c55e; border-color: #22c55e;" onclick="changeJobStatus('${job.job_id}', 'approved')">✓ Approve</button>
+            `;
         } else if (job.status === 'applied') {
             contextButtonsHtml = `
                 <button class="btn btn-primary" onclick="changeJobStatus('${job.job_id}', 'interviewing')">Mark as Interviewing</button>

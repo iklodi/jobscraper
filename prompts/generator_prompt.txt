@@ -7,7 +7,7 @@ Here is my full Career Dossier (containing all deep historical details of my car
 {dossier_text}
 
 I am applying for the '{title}' role.
-{custom_instructions}{track_instruction}{cv_norms}
+{custom_instructions}{track_instruction}{fit_hints}{cv_norms}
 Here is the job description:
 {description}
 
@@ -38,7 +38,8 @@ Task 6: Give the country where the company (the actual employer, or the agency i
 
 CRITICAL TONE INSTRUCTIONS (COVER LETTER):
 - Write in a highly professional, direct, and human tone.
-- DO NOT use long dashes (em-dashes "—" or en-dashes "–"). Use commas, semicolons, or regular parentheses instead.
+- DO NOT use long dashes (em-dashes "—" or en-dashes "–"). Use commas or regular parentheses instead, or start a new sentence.
+- DO NOT use semicolons, anywhere: not in the summary, not in the CV text, not in the cover letter. They are not my style and read as machine-written. Where one would go, end the sentence and start a new one, or use a comma or "and".
 - STRICTLY AVOID typical AI clichés and buzzwords (e.g., "delve", "tapestry", "testament", "beacon", "catalyst", "unleash", "elevate", "thrilled to apply", "embark", "spearhead", "pivotal").
 - Keep sentences concise, factual, and impactful. Do not overcomplicate the sentence structure.
 - The company may be named in the letter, but never next to the role: write "the Solution Architect role", not "the Solution Architect role at {company}" or "{company}'s Solution Architect position". Further on, name it only where it is relevant (why its business, market or projects fit your experience), and sparingly.

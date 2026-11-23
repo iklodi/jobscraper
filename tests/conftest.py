@@ -42,3 +42,10 @@ def _no_real_mailbox(monkeypatch):
     monkeypatch.delenv('JOBROOM_ENABLED', raising=False)
     # Nor the search optimiser, which would ask a model for new terms.
     monkeypatch.delenv('SEARCH_OPTIMIZER', raising=False)
+
+
+@pytest.fixture(autouse=True)
+def _default_pass_mark(monkeypatch):
+    """The candidate's own pass mark (.env) must not decide a test: each runs
+    with the default unless it sets its own."""
+    monkeypatch.setenv('MIN_PASS_SCORE', '7')

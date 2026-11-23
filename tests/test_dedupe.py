@@ -116,3 +116,13 @@ def test_recruiter_copies_follow_the_copy_applied_to(jobs):
     recruiter_job('4', 'Project Manager', 'Other Recruiting', 'Basel', 'to_apply', 8.5)
     assert dedupe.sweep_recruiters() == [('2', '1')]
     assert status('3') == 'to_apply' and status('4') == 'to_apply'
+
+
+def test_sweep_joins_a_relisters_copy_to_the_employers(jobs):
+    jobs('adzuna-1', 'Product Owner / Project Lead', 'Example AG', 'to_apply')
+    jobs('jobroom-1', 'Product Owner / Project Lead', 'Jobup', 'approved')
+    jobs('adzuna-2', 'Data Lead', 'Example AG', 'to_apply')      # two employers: whose is it?
+    jobs('adzuna-3', 'Data Lead', 'Other AG', 'to_apply')
+    jobs('jobroom-2', 'Data Lead', 'jobs.ch', 'new')
+    assert dedupe.sweep() == [('adzuna-1', 'jobroom-1')]
+    assert status('adzuna-1') == 'rejected' and status('jobroom-2') == 'new'

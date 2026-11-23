@@ -1,6 +1,6 @@
 import os
 import sqlite3
-from flask import Flask, jsonify, render_template, request, send_from_directory, Response
+from flask import Flask, jsonify, render_template, request, send_from_directory, Response, url_for
 from dotenv import load_dotenv
 import sys
 import subprocess
@@ -11,6 +11,19 @@ import db
 load_dotenv(override=True)
 
 app = Flask(__name__)
+
+
+@app.context_processor
+def static_versions():
+    """`static_v('app.js')`: the file's address with its modification time,
+    so a browser never keeps showing a script or stylesheet that has changed."""
+    def static_v(filename):
+        try:
+            version = int(os.path.getmtime(os.path.join(app.static_folder, filename)))
+        except OSError:
+            version = 0
+        return url_for('static', filename=filename, v=version)
+    return {'static_v': static_v}
 
 DB_FILE = 'jobs.db'
 CVS_DIR = os.environ.get('CVS_DIR', 'cvs')
@@ -438,6 +451,10 @@ def regenerate_job(job_id):
     t.start()
     return jsonify({'success': True, 'writing_assets': True})
 
+# Columns a re-evaluation never moves a job out of, whatever it now scores.
+KEPT_ON_REEVALUATE = ('to_apply', 'generated', 'failed')
+
+
 def bg_reevaluate(job_id, instructions, prior_status=None):
     import importlib
     import evaluate
@@ -449,8 +466,15 @@ def bg_reevaluate(job_id, instructions, prior_status=None):
     finally:
         # A new score informs; it does not move a job someone approved or
         # applied to. Without this, re-scoring an Applied job dropped it into
-        # Rejected or To Do by score.
-        if prior_status in db.PROTECTED_STATUSES:
+        # Rejected or To Do by score. And a scoring that failed - an error,
+        # no model answering - must not leave the job shown as "Re-evaluating"
+        # for ever: it goes back where it was.
+        # Nor does it take a job off To Do: only the nightly scoring of a new
+        # advert files by score. A discarded job that now passes still moves
+        # up to To Do.
+        now = db.get_job_status(job_id)
+        if prior_status in db.PROTECTED_STATUSES or (prior_status and now == 'evaluating') or (
+                prior_status in KEPT_ON_REEVALUATE and now != prior_status):
             db.update_job_status(job_id, prior_status)
 
 @app.route('/api/jobs/<job_id>/reevaluate', methods=['POST'])

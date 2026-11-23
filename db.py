@@ -2,6 +2,7 @@ import json
 import sqlite3
 import datetime
 import os
+import re
 
 def min_pass_score():
     """The score at or above which a job goes to To Do. Read live, so the
@@ -226,6 +227,11 @@ def init_db():
         )
     ''')
     cursor.execute('CREATE INDEX IF NOT EXISTS job_chat_messages_job ON job_chat_messages (job_id, id)')
+    # Locations misread from "Fully Remote" (see clean_location), whichever
+    # path stored them.
+    cursor.execute("UPDATE jobs SET location = ?, work_arrangement = 'remote' "
+                   "WHERE (location = 'Fully' OR location LIKE 'Fully,%' OR location LIKE 'Fully (%' "
+                   "OR location LIKE 'Fully remote%') AND location != ?", (FULLY_REMOTE, FULLY_REMOTE))
     # LinkedIn's application-status emails already applied (outcomes.py, #19).
     cursor.execute('''
         CREATE TABLE IF NOT EXISTS outcome_emails (
@@ -241,7 +247,24 @@ def init_db():
     conn.commit()
     conn.close()
 
+# "Fully Remote" in a location field is read by job boards as a place: the
+# village of Fully in Valais ("Fully, Valais, Switzerland (Remote)"), or just
+# "Fully". Such a job is remote, tied to no town.
+FULLY_REMOTE = 'Fully remote'
+_FULLY = re.compile(r'^\s*fully\b', re.I)
+
+
+def is_fully_remote(location):
+    return bool(_FULLY.match(location or ''))
+
+
+def clean_location(location):
+    """The location as stored: "Fully remote" for every misread "Fully ..."."""
+    return FULLY_REMOTE if is_fully_remote(location) else location
+
+
 def add_job(job_id, title, company, location, description, link, is_promoted=False):
+    location = clean_location(location)
     conn = get_connection()
     cursor = conn.cursor()
     try:

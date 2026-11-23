@@ -14,8 +14,8 @@ cover letter and fills in the employer's application form.
 
 Jobs come from job-alert emails (LinkedIn's, and employers' own from their
 careers sites), Adzuna's job API, employers' own job feeds (Greenhouse, Lever,
-Ashby and others), employers' listing pages you watch, and links or adverts you
-add yourself.
+Ashby and others), employers' listing pages you watch, Switzerland's Job-Room
+(with permission), and links or adverts you add yourself.
 
 Everything runs locally: an SQLite database, a Flask Kanban dashboard, and a
 Playwright browser for the employers' forms.
@@ -24,9 +24,9 @@ Playwright browser for the employers' forms.
 
 | Stage | What happens |
 |---|---|
-| **Find** | Job-alert emails, Adzuna's job API, employers' own job feeds and the links or adverts you add bring new jobs in. A job seen in two of them is kept once. In full mode, `scraper.py` also runs the searches in `search_criteria.md` on LinkedIn. |
-| **Score** | `evaluate.py` rates each job against your dossier and `rules.md` on ten factors (role fit, seniority, experience, skills, industry, location, salary, language, employer, growth), each 0-100, in one model call, and computes the score from them: a weighted composite from 0 to 10, shown to two decimals (see [How a job is scored](#how-a-job-is-scored)). It also files the job under one of your search tracks. The location rules are applied in code (see [Where you will work](#where-you-will-work)). At or above `MIN_PASS_SCORE` it lands on **To Do**; below, on **Discarded**. Re-scoring never moves a job you approved or applied to. A job whose description could not be read within `SAFE_FETCH_MAX_AGE_DAYS` (14) is discarded unscored. |
-| **Approve** | You press **Approve** on the dashboard. *Only then* are documents written — nothing is generated for a job you will never send. |
+| **Find** | Job-alert emails, Adzuna's job API, employers' own job feeds and listing pages, and the links or adverts you add bring new jobs in. A job seen in two of them is kept once (see [Duplicates](#duplicates)). In full mode, `scraper.py` also runs the searches in `search_criteria.md` on LinkedIn. |
+| **Score** | `evaluate.py` rates each job against your dossier and `rules.md` on ten factors (role fit, seniority, experience, skills, industry, location, salary, language, employer, growth), each 0-100, in one model call, and computes the score from them: a weighted composite from 0 to 10, shown to two decimals (see [How a job is scored](#how-a-job-is-scored)). It also files the job under one of your search tracks. The location rules are applied in code (see [Where you will work](#where-you-will-work)). At or above `MIN_PASS_SCORE` it lands on **To Do**; below, on **Discarded**. The reasoning is two lists, **Pros** and **Cons**, then any other remark. Only a new advert is filed by its score: re-evaluating a job never moves one you approved or applied to, nor one on To Do or Failed (a discarded job that now passes does move up). A job whose description could not be read within `SAFE_FETCH_MAX_AGE_DAYS` (14) is discarded unscored. |
+| **Approve** | You press **Approve** on the dashboard (a discarded job's detail view has the button too). *Only then* are documents written — nothing is generated for a job you will never send. The writer is given the scorer's Pros as hints for what to bring forward, never its Cons. |
 | **Apply** | **Apply Now** fills the employer's form and submits it; **Fill Now** does the same but stops at the submit button, leaving the form open in the browser for you (the card stays in Approved, tagged "Form filled"). Clicks are queued: a job clicked while another is being filled is picked up next, in a new tab of the same browser. At an employer's sign-in or registration page the job pauses with that page open: log in there, then press **Continue** on the card, and the filling carries on from where you are. Every step is screenshotted. LinkedIn **Easy Apply** is never automated — those jobs get a direct link for you to apply by hand. |
 | **Hear back** | A decline moves the job to **Declined** with the reason: from LinkedIn's status emails, from the decline emails you file under a mail label, or by hand. |
 
@@ -115,6 +115,9 @@ but does not cap it. In `.env`:
   ("VD"), a US state ("CA"), a French department ("75"). `ONSITE_REGIONS`
   limits on-site jobs to some of them; `HYBRID_COUNTRIES` allows hybrid jobs
   in more countries.
+- A location that reads "Fully ..." is a cut-off "Fully Remote" (job boards
+  map it to a village of that name): it is stored as "Fully remote" and
+  scored as a remote job.
 - `RELOCATION_COUNTRIES` with `RELOCATION_MIN_SALARY`: a job there that
   breaks the rules still passes when the estimated pay is worth a move. The
   bar is in `SALARY_CURRENCY` (EUR, CHF, GBP...), and the scorer converts its
@@ -190,6 +193,43 @@ the company's own `keywords:` / `locations:`. Jobs from feeds come with the full
 description and **the employer's application link**, so Fill Now and Apply Now
 work on them in both modes, with nothing to paste. It never touches LinkedIn.
 
+## Employers' own job alerts and listing pages
+
+- **Job alerts.** Join an employer's talent community or set an alert on its
+  careers site, file those emails under a mail label of their own and set
+  `EMPLOYER_ALERT_FOLDER` to it. Alerts from SAP SuccessFactors and
+  Teamtailor sites are read; each job is read from the employer's page,
+  scored, and that page is where Fill Now starts. Sign-in links and receipts
+  under the same label are never followed.
+- **Listing pages.** Put the careers pages you want watched in
+  `CVS_DIR/listing_pages.txt`, one per line (`| Company` names the employer,
+  `| all` takes every posting, not only titles matching a keyword), or edit
+  the list in **Search Settings**. Each night a page and its next pages (up
+  to `LISTING_MAX_PAGES`) are read in a fresh browser, and postings whose
+  title matches a keyword are queued and scored. Every request is checked
+  against the site's robots.txt: a site that closes its paging or search to
+  programs is read only as far as it allows, and the summary email says so.
+
+## Duplicates
+
+The same advert often arrives from several sources. Before a job is added, its
+title and company are compared with the board's (ignoring punctuation, gender
+markers, workload, legal forms and your home country's name;
+`COMPANY_ALIASES` joins a firm known by two names). Each night two sweeps
+catch what slipped through:
+
+- Copies of one advert keep the one furthest along; the others go to
+  Discarded with "Duplicate of #id". A copy listed under a job board's name
+  instead of the employer's joins the employer's copy of that title.
+- One mandate advertised by several recruiters (the same title of three words
+  or more, in the same town, within 30 days) keeps the copy furthest along,
+  then the best scored; the others go to Discarded with "Same mandate via
+  another recruiter".
+
+Only copies still waiting (Pending Eval, To Do) are discarded this way, and
+an approved copy only when you already applied through another copy. A job
+you applied to is never touched.
+
 ## Links you collected
 
 Adverts you found yourself - a list of links, or a saved page of them - can be
@@ -254,8 +294,6 @@ changed for you. `python search_optimizer.py` shows every term's standing.
    python app.py          # http://localhost:5050
    ```
 
-## Your files live outside the repo
-
 ## How a job is scored
 
 The model rates every factor 0-100 in a single answer, and the score is computed
@@ -278,6 +316,8 @@ share of the same jobs at one pass mark. `python scoring.py --fit results.json
 --pass-share 0.5` computes the sets and that mark from a comparison of models
 on the same jobs. `MIN_PASS_SCORE` may have decimals (`6.5`).
 
+## Your files live outside the repo
+
 Everything personal sits in `CVS_DIR` and is never committed:
 
 | File | What it is |
@@ -287,9 +327,12 @@ Everything personal sits in `CVS_DIR` and is never committed:
 | `docs/<DOSSIER_NAME>` | Career history in markdown. The scorer and generator both read it. |
 | `search_criteria.md` | Keywords, locations and job types. A keyword can pin its own: `- Interim Manager @ Switzerland / France`. An optional `# Tracks` section (`- Name: what the track is`) files every scored job under one track, and the board filters by them. |
 | `rules.md` | Scoring rules, injected into the evaluator prompt. |
+| `companies.yaml` | Optional: the employers whose job feeds are read (see `companies.example.yaml`). |
+| `listing_pages.txt` | Optional: employers' listing pages to watch, one per line. |
 | `scoring_weights.yaml` | Optional: your own factor weights, over the repository's `scoring_weights.yaml`. |
 | `profile.yaml` | Answer bank for application forms — identity, work authorisation, salary and contract rates, screening answers. The applier never invents an answer; anything missing is reported so you can add it here. |
 | `attach/` | Diplomas, reference letters and anything else a form may ask to upload, wired up under `attachments:` in `profile.yaml`. |
+| `ats_accounts.yaml` | Passwords of accounts the applier created on employers' sites, if you allow that (unencrypted, readable only by you). |
 | `applications/` | Generated documents, the screenshot trail, and a `<job_id>_run.json` manifest per application. |
 
 `search_criteria.md` and `rules.md` are editable from the dashboard's
@@ -323,6 +366,12 @@ will search for.
   narrows by column, source, score, date added, salary, work arrangement,
   recruiter, language, and can include archived Discarded jobs. **?** shows
   the syntax.
+- **Ask about this job**, at the end of a job's detail view: a question is
+  answered from your CV and dossier and everything known about the job - the
+  advert, its scoring, notes, history and the documents written for it. The
+  conversation is kept with the job until you clear it.
+- **Approve** in the detail view of a discarded job puts it on Approved and
+  writes its documents.
 - **Track filter** above the board, for the tracks in `search_criteria.md`.
 - **Mark as Declined** on an applied job asks for the employer's reason.
 - **Sort** any column by last change, date added, score or salary (the arrow
@@ -363,8 +412,14 @@ python ats_feeds.py --detect URL  # the companies.yaml entry for an employer's j
 python outcomes.py                # apply LinkedIn's application-status emails now
 python declines.py                # file the decline emails in DECLINE_FOLDER now
 python link_queue.py add FILE|URL # queue collected job links (fetch: read them now)
+python listing_pages.py add URL   # watch an employer's listing page (no arguments: read them now)
+python employer_alerts.py         # read the employers' job alerts in EMPLOYER_ALERT_FOLDER now
+python search_optimizer.py        # every search term's standing, changing nothing
+python claude.py                  # check the Claude API key
+python scoring.py --fit FILE --pass-share 0.5  # per-model weight sets from a comparison
 python evaluate.py --classify-tracks [--all]  # file older jobs under a track
 python evaluate.py --move-penalty # apply the move penalty to jobs already on To Do
+python evaluate.py --salary-figures [--all]   # fill the annual salary figure the board sorts by
 ```
 
 ## Notes

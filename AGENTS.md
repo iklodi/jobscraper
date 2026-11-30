@@ -113,9 +113,13 @@ empty). Labelling a Gmail conversation labels every message in it, so the
 emails are grouped into conversations (References/In-Reply-To, or subject plus
 correspondent - never subject alone: ATS mail is all "Your application") and
 only the newest is read. The model reports whether it is a decline, the
-company, the role and the reason; the code offers it only that company's jobs
-in Applied, Interviewing or Declined (`same_company`) to pick from, and any
-doubt changes nothing. A match moves the job to Declined with the reason in
+company, the role and the reason; the code finds that company's jobs in
+Applied, Interviewing or Declined (`candidates`): by the whole name, else by a
+substantial part of it (`partial_match`: whole words, in order, four letters
+or more). Exactly one is the application declined; with several, the model
+may pick one by the role the email names, and otherwise the email is only
+noted. Declines and unresolved decline emails (LinkedIn's too) close the
+summary email in their own sections (`decline_notes`). A match moves the job to Declined with the reason in
 its notes and "Found in: <sender>, <subject>, <date>, <folder>" in its
 history. Infomaniak or Claude only (`llm.py`), never Gemini or Groq; a silent
 model leaves the email for the next run.
@@ -349,7 +353,24 @@ greeting too familiar for a stranger is made formal the same way
 (`locales.formal_greeting`, and the rule is stated in the prompt via
 `greeting_note`): never "Cher/Chère" or a first name in French ("Madame,
 Monsieur," unless the advert gives the title), never "Liebe/Lieber" in
-German. A
+German. A letter
+not in English has the continental addressee block, one line each: the named
+person with their title ("Madame Jane Doe", "Frau Jane Doe"; the model reports
+`hiring_manager_gender`, null when unsure) or else the HR department
+(translated with the header, never hard-coded), the company, the street and
+postcode when the advert states them (`office_street`, `office_postcode`,
+never from memory), the town, and the country only when abroad; then the
+sender's town and the date written out by Babel ("Sion, le 30 novembre 2026",
+`locales.letter_date`). A named person in French or German is greeted with
+title and surname (`named_greeting`: "Madame Doe,", "Sehr geehrte Frau Doe,");
+in French a name with no known title gets "Madame, Monsieur,", never a guess.
+An English letter puts a named person above the company. The person is the
+one the scorer recorded, which includes the advert's contact for questions
+("Renseignements", "Auskunft"); when it recorded none, the writer looks
+(`addressee_name`) and the name found is stored on the job (`addressee`).
+The company in the file names is the job's, or the one the regeneration
+instructions ask for (`file_company`); such an instruction never changes
+the letter's company. A
 failed CV translation leaves it in English with a note in the job's history.
 The scorer's recruiter flag goes in as a fact (`{recruiter_fact}`), so the letter
 never writes to an agency as if it were the employer. The scorer's Pros go in

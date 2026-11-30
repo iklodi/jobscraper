@@ -436,6 +436,20 @@ def language_choice(value):
     # Letters, spaces and brackets only: the name goes into a prompt.
     return value if re.fullmatch(r"[^\W\d_]+(?:[ ()'-]+[^\W\d_]*)*", value) and len(value) <= 40 else None
 
+def record_request(job_id, event, instructions=None, **choices):
+    """A regeneration or re-evaluation asked for on the dashboard, in the
+    job's timeline: what was asked, with the instructions given."""
+    lines = [f'{label}: {value}' for label, value in choices.items() if value]
+    if (instructions or '').strip():
+        lines.append('Instructions: ' + instructions.strip())
+    import datetime
+    conn = db.get_connection()
+    conn.execute('INSERT INTO job_history (job_id, event_type, note, created_at) VALUES (?, ?, ?, ?)',
+                 (job_id, event, '\n'.join(lines) or None, datetime.datetime.now()))
+    conn.commit()
+    conn.close()
+
+
 @app.route('/api/jobs/<job_id>/regenerate', methods=['POST'])
 def regenerate_job(job_id):
     """Write the job's documents again. Its status does not change: the card
@@ -444,10 +458,12 @@ def regenerate_job(job_id):
         return jsonify({'success': False, 'error': 'Its documents are already being written.'}), 409
     data = request.json or {}
     instructions = data.get('instructions')
+    cv_language, cl_language = language_choice(data.get('cv_language')), language_choice(data.get('cl_language'))
+    record_request(job_id, 'regenerate_requested', instructions,
+                   **{'CV language': cv_language, 'Cover letter language': cl_language})
     mark_writing([job_id])
     t = threading.Thread(target=bg_generate, args=(job_id, instructions),
-                         kwargs={'cv_language': language_choice(data.get('cv_language')),
-                                 'cl_language': language_choice(data.get('cl_language'))})
+                         kwargs={'cv_language': cv_language, 'cl_language': cl_language})
     t.start()
     return jsonify({'success': True, 'writing_assets': True})
 
@@ -487,6 +503,7 @@ def reevaluate_job(job_id):
     
     data = request.json or {}
     instructions = data.get('instructions')
+    record_request(job_id, 'reevaluate_requested', instructions)
     t = threading.Thread(target=bg_reevaluate, args=(job_id, instructions, prior_status))
     t.start()
     return jsonify({'success': True})

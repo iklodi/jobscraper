@@ -65,9 +65,20 @@ GEN_SCHEMA = {
         'display_company': {'type': 'string'},
         # Where the employer is headquartered, for cv_norms' multinational rule.
         'headquarters_country': {'type': ['string', 'null']},
+        # The addressee block: the named person's title, and the office's
+        # street and postcode when the advert states them.
+        'hiring_manager_gender': {'type': ['string', 'null']},
+        'office_street': {'type': ['string', 'null']},
+        'office_postcode': {'type': ['string', 'null']},
+        # The company in the file names, when the candidate's instructions name one.
+        'file_company': {'type': ['string', 'null']},
+        # The person the advert names, when the scorer recorded none.
+        'addressee_name': {'type': ['string', 'null']},
     },
     'required': ['cv_summary', 'cv_replacements', 'cv_removals',
-                 'cover_letter_body', 'company_hq', 'display_company', 'headquarters_country'],
+                 'cover_letter_body', 'company_hq', 'display_company', 'headquarters_country',
+                 'hiring_manager_gender', 'office_street', 'office_postcode', 'file_company',
+                 'addressee_name'],
 }
 
 
@@ -158,7 +169,7 @@ def generate_tailored_texts(groq_client, gemini_client, job, cv_text, dossier_te
     else:
         recruiter_fact = ''
 
-    custom_block = f"\nCRITICAL CUSTOM INSTRUCTIONS FROM THE USER (these override any conflicting rules below, including Task 5):\n{custom_instructions}\n" if custom_instructions else ""
+    custom_block = f"\nCRITICAL CUSTOM INSTRUCTIONS FROM THE USER (these override any conflicting rules below, including Task 5; an instruction about the file names concerns Task 8 only):\n{custom_instructions}\n" if custom_instructions else ""
 
     prompt_template = load_prompt('generator_prompt.txt')
     prompt = prompt_template.replace('{custom_instructions}', custom_block) \
@@ -169,6 +180,7 @@ def generate_tailored_texts(groq_client, gemini_client, job, cv_text, dossier_te
                             .replace('{cv_text}', cv_text) \
                             .replace('{dossier_text}', dossier_text) \
                             .replace('{address_name}', address_name) \
+                            .replace('{hiring_manager}', hiring_manager_name or 'not known') \
                             .replace('{candidate_name}', candidate_name) \
                             .replace('{language_instruction}', language_instruction) \
                             .replace('{track_instruction}', track_instruction) \
@@ -408,6 +420,15 @@ LEGAL_FORMS = {'ag', 'sa', 'gmbh', 'sarl', 'sagl', 'ltd', 'limited', 'inc', 'llc
                'nv', 'bv', 'spa', 'srl', 'sas', 'kg', 'co', 'corp', 'corporation', 'group', 'holding'}
 NAME_FILLERS = {'de', 'du', 'des', 'la', 'le', 'les', 'l', 'd', 'of', 'the', 'and', 'for', 'fur', 'und',
                 'der', 'die', 'das', 'et', 'di', 'del', 'della', 'y', 'en'}
+
+
+def file_company(texts, company):
+    """The company as the file names carry it: the name the candidate's
+    instructions asked for (the model's `file_company`), else the job's."""
+    asked = str((texts or {}).get('file_company') or '').strip()
+    if asked.lower() in ('', 'null', 'none'):
+        asked = ''
+    return short_company(asked or company)
 
 
 def short_company(company, limit=SHORT_COMPANY_LENGTH):
@@ -790,8 +811,88 @@ def localise_letter_formulas(body, jd_language, country=None):
             break
     return '\n'.join(lines)
 
-def adapt_cl(base_cl_path, new_cl_path, body_text, company, display_company, location, hiring_manager_name, jd_language):
+def addressee(job_id, stored, texts):
+    """The person the letter goes to: the one the scorer recorded, else the
+    one the writer found in the advert (`addressee_name`), which is then
+    recorded on the job too."""
+    if (stored or '').strip():
+        return stored
+    found = str((texts or {}).get('addressee_name') or '').strip()
+    if found.lower() in ('', 'null', 'none') or len(found.split()) < 2 or len(found) > 80:
+        return stored
+    conn = db.get_connection()
+    conn.execute("UPDATE jobs SET hiring_manager_name = ? WHERE job_id = ? AND "
+                 "COALESCE(hiring_manager_name, '') = ''", (found, job_id))
+    conn.commit()
+    conn.close()
+    return found
+
+
+def gender_of(value):
+    value = str(value or '').strip().lower()
+    return value if value in ('female', 'male') else None
+
+
+def named_greeting(body, language, name, gender):
+    """A letter in French or German to a named person: the greeting with
+    their title and surname ("Madame Doe,", "Sehr geehrte Frau Doe,").
+    In French, a named person whose title is unknown gets "Madame,
+    Monsieur," rather than a guessed one."""
+    forms = locales.letter_formulas(language) or {}
+    last = locales.surname(name)
+    if 'named' not in forms or not last:
+        return body
+    gender = gender_of(gender)
+    if gender:
+        greeting = forms['named'][gender].format(surname=last)
+    elif forms.get('dear') is None:
+        greeting = forms['team']
+    else:
+        return body
+    lines = body.split('\n')
+    for i, line in enumerate(lines):
+        if line.strip():
+            first = line.strip()
+            if len(first) <= 60 and first[-1:] in ',:':
+                lines[i] = greeting
+            break
+    return '\n'.join(lines)
+
+
+def addressee_lines(language, company, person, gender, street, postcode, place, country_line, department):
+    """The addressee block of a letter not in English, line by line: the
+    person (with their title where the language has one) or the HR
+    department, the company, the street, postcode and town, and the country
+    only when it is abroad."""
+    forms = locales.letter_formulas(language) or {}
+    lines = []
+    if locales.surname(person):
+        title = forms.get('titles', {}).get(gender_of(gender))
+        lines.append(f'{title} {person}' if title else person)
+    if company:
+        lines.append(company)
+    if not locales.surname(person):
+        lines.append(department)
+    if street:
+        lines.append(street)
+    town = ' '.join(x for x in (postcode, place) if x)
+    if town:
+        lines.append(town)
+    if country_line:
+        lines.append(country_line)
+    return lines
+
+
+def adapt_cl(base_cl_path, new_cl_path, body_text, company, display_company, location, hiring_manager_name,
+             jd_language, gender=None, street=None, postcode=None):
     doc = Document(base_cl_path)
+    # A letter not in English gets the addressee block of continental usage:
+    # one line each for the person or HR department, company, street,
+    # postcode and town, then "Sion, le 30 novembre 2026". The department's
+    # name is translated with the header, the date written out by Babel.
+    block = not is_english(jd_language) and locales.letter_date(jd_language, datetime.date.today()) is not None
+    department = 'Human Resources'
+    person = (hiring_manager_name or '').strip()
     
     start_idx = -1
     for i, p in enumerate(doc.paragraphs):
@@ -808,12 +909,13 @@ def adapt_cl(base_cl_path, new_cl_path, body_text, company, display_company, loc
         # the template, so the company's name never goes through a translator.
         if not is_english(jd_language):
             from docx.oxml.ns import qn
-            header = doc.paragraphs[:start_idx]
+            header = [p for p in doc.paragraphs[:start_idx] if not (block and '[DATE]' in p.text)]
             boxes = [p for p in all_paragraphs(doc) if p._p.getparent().tag == qn('w:txbxContent')]
             try:
-                extra = [company_location_clean] if company_location_clean else []
+                extra = ([company_location_clean] if company_location_clean else []) + [department]
                 done = translate_paragraphs(header + boxes, jd_language, extra)
-                if extra:
+                department = done[-1]
+                if company_location_clean:
                     company_location_clean = done[0]
             except Exception as e:
                 print(f"Letter header left in English: {e}")
@@ -824,7 +926,22 @@ def adapt_cl(base_cl_path, new_cl_path, body_text, company, display_company, loc
         today_str = datetime.datetime.now().strftime(locales.letter_date_format(country))
         home_city = os.environ.get('HOME_CITY', '')
         local_city = locales.home_city(jd_language) if jd_language and not is_english(jd_language) else None
+        today = datetime.date.today()
         for p in doc.paragraphs[:start_idx]:
+            if block and '[DATE]' in p.text:
+                place, _, country_name = (part.strip() for part in company_location_clean.partition(','))
+                abroad = country and country != locales.home_country()
+                sender = (local_city or home_city or '').split(',')[0].strip() or None
+                lines = addressee_lines(jd_language,
+                                        display_company if (display_company or '').lower() != 'hiring team' else '',
+                                        person, gender, (street or '').strip() or None,
+                                        (postcode or '').strip()[:10] or None, place,
+                                        country_name if abroad else None, department)
+                replace_text_in_paragraph(p, p.text, '\n'.join(lines + ['', locales.letter_date(jd_language, today, sender)]))
+                continue
+            if locales.surname(person):
+                # A named addressee heads the block: "Jane Doe" above the company.
+                replace_text_in_paragraph(p, '[COMPANY] Hiring Team', f'{person}\n[COMPANY]')
             if home_city and local_city:
                 # The sender's own city line, in the letter's language
                 # (HOME_CITY_FR for French, HOME_CITY_DE for German...).
@@ -1105,6 +1222,11 @@ async def generate_for_job(job_id, custom_instructions=None, final_status='gener
     # drop the photo. CV_PAGE_LIMIT=template keeps the template's own length.
     stored_country = conn.execute('SELECT country FROM jobs WHERE job_id = ?', (job_id,)).fetchone()
     stored_country = stored_country[0] if stored_country else None
+    if not jd_language:
+        # The scorer left the advert's language blank: read it off the advert,
+        # or both documents would come out in English.
+        jd_language = letter_language(description or '')
+        job = tuple(job[:14]) + (jd_language,) + tuple(job[15:])
     norms = cv_norms.for_job(stored_country, location, language=jd_language)
     page_limit = baseline_page_count
     if os.environ.get('CV_PAGE_LIMIT', 'norms').strip().lower() != 'template':
@@ -1138,7 +1260,7 @@ async def generate_for_job(job_id, custom_instructions=None, final_status='gener
             return False
             
         today = datetime.datetime.now().strftime("%Y%m%d")
-        safe_company = short_company(company)
+        safe_company = file_company(texts, company)
         job_dir = os.path.join(OUTPUT_DIR, f"{today}_{safe_company}_{job_id}")
         
         import shutil
@@ -1181,7 +1303,12 @@ async def generate_for_job(job_id, custom_instructions=None, final_status='gener
         company_hq = texts['company_hq']
         display_company = texts['display_company']
         step('Laying out the cover letter' + (f' ({letter_lang})' if letter_lang else ''))
-        adapt_cl(CL_PATH, new_cl_docx, texts['cover_letter_body'], company, display_company, company_hq, hiring_manager_name, letter_lang)
+        hiring_manager_name = addressee(job_id, hiring_manager_name, texts)
+        texts['cover_letter_body'] = named_greeting(texts['cover_letter_body'], letter_lang,
+                                                    hiring_manager_name, texts.get('hiring_manager_gender'))
+        adapt_cl(CL_PATH, new_cl_docx, texts['cover_letter_body'], company, display_company, company_hq,
+                 hiring_manager_name, letter_lang, gender=texts.get('hiring_manager_gender'),
+                 street=texts.get('office_street'), postcode=texts.get('office_postcode'))
         for path, lang in ((new_cv_docx, cv_language), (new_cl_docx, letter_lang)):
             apply_spelling(path, spelling_for(lang, location, company_hq))
         

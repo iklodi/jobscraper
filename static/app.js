@@ -844,6 +844,7 @@ function renderJobDetails(job) {
                 ${fillNowButton(job.job_id)}
                 <button class="btn btn-primary" onclick="showApplyOptions('${job.job_id}')">Mark as Applied</button>
                 <button class="btn" style="background-color: #ef4444; border-color: #ef4444; color: white;" onclick="showFailedOptions('${job.job_id}')">Mark as Failed</button>
+                <button class="btn btn-primary" style="background-color: #ef4444; border-color: #ef4444;" onclick="changeJobStatus('${job.job_id}', 'rejected')">✗ Discard</button>
             `;
         } else if (job.status === 'easy_apply') {
             // Not automated, by design: it would run inside LinkedIn on the
@@ -852,6 +853,7 @@ function renderJobDetails(job) {
                 <a class="btn btn-primary" href="${job.link}" target="_blank" rel="noopener">🔗 Apply on LinkedIn</a>
                 <button class="btn btn-primary" onclick="showApplyOptions('${job.job_id}')">✓ Applied - Mark as Applied</button>
                 <button class="btn" style="background-color: #ef4444; border-color: #ef4444; color: white;" onclick="showFailedOptions('${job.job_id}')">Mark as Failed</button>
+                <button class="btn btn-primary" style="background-color: #ef4444; border-color: #ef4444;" onclick="changeJobStatus('${job.job_id}', 'rejected')">✗ Discard</button>
             `;
         } else if (job.status === 'ready_to_submit') {
             contextButtonsHtml = `
@@ -859,6 +861,7 @@ function renderJobDetails(job) {
                 ${applyNowButton(job.job_id, '📤 Apply Now (retry)')}
                 ${fillNowButton(job.job_id, '📝 Fill Now (retry)')}
                 <button class="btn" style="background-color: #ef4444; border-color: #ef4444; color: white;" onclick="showFailedOptions('${job.job_id}')">Mark as Failed</button>
+                <button class="btn btn-primary" style="background-color: #ef4444; border-color: #ef4444;" onclick="changeJobStatus('${job.job_id}', 'rejected')">✗ Discard</button>
             `;
         } else if (job.status === 'failed') {
             contextButtonsHtml = `
@@ -965,6 +968,14 @@ function renderJobDetails(job) {
     }
 
     let historyHtml = '';
+    // The instructions last sent with each kind of request (history is
+    // newest first), so the dialog can offer them again.
+    lastInstructions[job.job_id] = {};
+    (job.history || []).forEach(h => {
+        const mode = { regenerate_requested: 'regenerate', reevaluate_requested: 'reevaluate' }[h.event_type];
+        const m = mode && (h.note || '').match(/(?:^|\n)Instructions: ([\s\S]*)$/);
+        if (m && !(mode in lastInstructions[job.job_id])) lastInstructions[job.job_id][mode] = m[1];
+    });
     if (job.history && job.history.length > 0) {
         let historyItems = job.history.map(h => {
             let dateStr = 'Unknown Date';
@@ -975,6 +986,11 @@ function renderJobDetails(job) {
             }
             if (h.event_type === 'status_change') {
                 return `<li><strong>${dateStr}:</strong> Moved to <em>${h.new_status}</em></li>`;
+            } else if (h.event_type === 'regenerate_requested' || h.event_type === 'reevaluate_requested') {
+                // What was asked on the dashboard, with the instructions given.
+                const what = h.event_type === 'regenerate_requested' ? 'Regeneration requested' : 'Re-evaluation requested';
+                const detail = h.note ? `<div style="white-space: pre-wrap; padding-left: 10px; border-left: 2px solid rgba(96,165,250,0.5); margin-top: 4px;">${h.note.replace(/</g, "&lt;").replace(/>/g, "&gt;")}</div>` : '';
+                return `<li style="margin-top: 5px;"><strong>${dateStr}:</strong> ${what}${detail}</li>`;
             } else if (h.event_type === 'note_added') {
                 return `<li style="margin-top: 5px;"><strong>${dateStr}:</strong> Note saved: <div style="white-space: pre-wrap; padding-left: 10px; border-left: 2px solid rgba(255,255,255,0.1); margin-top: 4px;">${h.note.replace(/</g, "&lt;").replace(/>/g, "&gt;")}</div></li>`;
             }
@@ -1092,8 +1108,14 @@ function languageOptions(defaultLabel, jobLanguage) {
         + `<optgroup label="All languages">${opts(ALL_LANGUAGES)}</optgroup>`;
 }
 
+const lastInstructions = {};
+
 window.showRegenOptions = function(jobId, mode) {
     document.getElementById(`regen-options-${jobId}`).style.display = 'block';
+    // Offer the instructions sent last time with this kind of request.
+    const box = document.getElementById(`regen-instructions-${jobId}`);
+    const previous = (lastInstructions[jobId] || {})[mode];
+    if (box && !box.value.trim() && previous) box.value = previous;
     // Languages only mean something when documents are written.
     document.getElementById(`regen-languages-${jobId}`).style.display = mode === 'regenerate' ? '' : 'none';
     document.getElementById(`regen-mode-${jobId}`).value = mode;

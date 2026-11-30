@@ -62,15 +62,63 @@ def letter_template(path):
     doc.save(path)
 
 
-def test_letter_header_follows_the_letter_language(tmp_path, fake_translator):
+def test_letter_header_follows_the_letter_language(tmp_path, fake_translator, monkeypatch):
+    monkeypatch.setenv('HOME_COUNTRY', 'Germany')                   # Bern is abroad
+    for name in ('HOME_CITY', 'HOME_CITY_FR'):
+        monkeypatch.delenv(name, raising=False)
     base, out = tmp_path / 'base.docx', tmp_path / 'out.docx'
     letter_template(base)
     generator.adapt_cl(str(base), str(out), 'Bonjour,\n\nTexte.', 'Example AG', 'Example AG',
                        'Bern, Switzerland', None, 'French')
     header = Document(out).paragraphs[0].text
-    # The company's name is filled in after translation, so it is never sent.
-    assert header.startswith('Example AG HIRING TEAM\nBERN, SWITZERLAND')
+    # The company's name is filled in after translation, so it is never sent;
+    # the department and the country come back translated.
+    assert header.startswith('Example AG\nHUMAN RESOURCES\nBERN\nSWITZERLAND\n\n')
+    assert header.splitlines()[-1].startswith('Le ')                     # no home town set
     assert not any('Example AG' in p for p in fake_translator)
+
+
+def test_a_french_letter_to_a_named_person_in_the_home_country(tmp_path, fake_translator, monkeypatch):
+    monkeypatch.setenv('HOME_COUNTRY', 'Switzerland')
+    monkeypatch.setenv('HOME_CITY', 'Sion, Switzerland')
+    monkeypatch.delenv('HOME_CITY_FR', raising=False)
+    base, out = tmp_path / 'base.docx', tmp_path / 'out.docx'
+    letter_template(base)
+    generator.adapt_cl(str(base), str(out), 'Madame Doe,\n\nTexte.', 'Example SA', 'Example',
+                       'Bern, Switzerland', 'Jane Doe', 'French', gender='female',
+                       street='Rue Exemple 1', postcode='3000')
+    lines = Document(out).paragraphs[0].text.split('\n')
+    assert lines[:4] == ['Madame Jane Doe', 'Example', 'Rue Exemple 1', '3000 BERN']   # no country at home
+    assert lines[4] == '' and lines[5].startswith('Sion, le ')
+
+
+def test_a_german_date_and_the_first_of_the_month_in_french():
+    import datetime
+    import locales
+    assert locales.letter_date('German', datetime.date(2026, 11, 30), 'Sion') == 'Sion, 30. November 2026'
+    assert locales.letter_date('French', datetime.date(2026, 12, 1), 'Sion') == 'Sion, le 1er décembre 2026'
+    assert locales.letter_date('Italian', datetime.date(2026, 11, 30)) == '30 novembre 2026'
+    assert locales.letter_date('Klingon', datetime.date(2026, 11, 30)) is None
+
+
+@pytest.mark.parametrize('language, gender, first, expected', [
+    ('French', 'female', 'Monsieur,', 'Madame Doe,'),                 # a guessed title is corrected
+    ('French', None, 'Monsieur,', 'Madame, Monsieur,'),               # unknown: never guessed
+    ('German', 'male', 'Guten Tag John Doe,', 'Sehr geehrter Herr Doe,'),
+    ('German', None, 'Guten Tag John Doe,', 'Guten Tag John Doe,'),
+    ('English', 'female', 'Dear Jane,', 'Dear Jane,'),
+])
+def test_the_greeting_names_the_person_with_their_title(language, gender, first, expected):
+    name = 'Jane Doe' if gender != 'male' else 'John Doe'
+    assert generator.named_greeting(f'{first}\n\nText.', language, name, gender).split('\n')[0] == expected
+
+
+def test_an_english_letter_names_the_person_above_the_company(tmp_path, fake_translator):
+    base, out = tmp_path / 'base.docx', tmp_path / 'out.docx'
+    letter_template(base)
+    generator.adapt_cl(str(base), str(out), 'Dear Jane,\n\nText.', 'Example AG', 'Example',
+                       'Bern, Switzerland', 'Jane Doe', 'English')
+    assert Document(out).paragraphs[0].text.startswith('Jane Doe\nExample\nBern, Switzerland')
 
 
 def test_english_letter_header_is_not_translated(tmp_path, fake_translator):
@@ -243,3 +291,22 @@ def test_only_the_scorers_pros_reach_the_writer(monkeypatch):
     prompt, kw = seen[0]
     assert '- Fits your EA track' in prompt and 'banking' not in prompt and 'salary is a guess' not in prompt
     assert 'Fits your EA track' not in kw.get('cache_prefix', ''), 'job-specific text stays out of the cached start'
+
+
+def test_the_file_names_take_the_company_the_instructions_ask_for():
+    long = 'Ville de Exemple - Logement, environnement et architecture - Service informatique'
+    assert generator.file_company({'file_company': 'Exemple'}, long) == 'Exemple'
+    assert generator.file_company({'file_company': None}, long) == generator.short_company(long)
+    assert generator.file_company({}, 'Example AG') == 'Example'
+
+
+def test_a_contact_named_in_the_advert_becomes_the_addressee(tmp_path, monkeypatch):
+    monkeypatch.setattr(db, 'DB_FILE', str(tmp_path / 'jobs.db'))
+    db.init_db()
+    db.add_job('1', 'Architect', 'Example', '', 'text', 'x')
+    assert generator.addressee('1', None, {'addressee_name': 'Jean Exemple'}) == 'Jean Exemple'
+    conn = db.get_connection()
+    assert conn.execute("SELECT hiring_manager_name FROM jobs WHERE job_id = '1'").fetchone()[0] == 'Jean Exemple'
+    conn.close()
+    assert generator.addressee('1', 'Jane Doe', {'addressee_name': 'Jean Exemple'}) == 'Jane Doe'   # scorer's wins
+    assert generator.addressee('1', None, {'addressee_name': 'Recrutement'}) is None              # not a full name

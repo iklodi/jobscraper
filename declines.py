@@ -4,9 +4,12 @@ Declines arrive from anyone - an applicant-tracking system, a recruiter, the
 hiring manager - in any wording and language, so they are not parsed by
 pattern. The candidate files them under a label (DECLINE_FOLDER, e.g. a Gmail
 label), and for each new email the model reads who declined, for which role,
-and why. The code then picks the candidate jobs: applications in Applied,
-Interviewing or Declined at that company (dedupe.company_key). The model
-chooses among those, or none; it is never offered a job at another company.
+and why. The code then finds the applications (Applied, Interviewing or
+Declined) at that company: by the whole name, else by a substantial part of
+it ("Example" for "Example Consulting | Part of Example Group"). Exactly one
+such application is the one declined. With several, the model may pick one by
+the role the email names - never a job at another company - and otherwise
+the email is only noted in the summary.
 
 A whole conversation is often filed under the label, not just the refusal in
 it, so the emails are grouped into conversations (`threads`) and only the
@@ -15,9 +18,9 @@ it - while the others are recorded as handled with it.
 
 A match moves the job to Declined, with the reason in its notes and a history
 entry saying where it was found (sender, subject, date, folder). A job already
-in Declined only gets the note. Anything else - no company, no candidate, no
-confident pick, or an email that is not a decline - goes to the summary and
-changes nothing: a wrong match would hide a live application.
+in Declined only gets the note. Anything else - no company, no application
+there, several with nothing to tell them apart, or an email that is not a
+decline - goes to the summary and changes nothing.
 
 Mail is read as alerts.py reads it, with BODY.PEEK, and never marked or moved.
 The email's text goes only to Infomaniak or Claude (llm.py, LLM_PROVIDERS),
@@ -35,7 +38,7 @@ import re
 import alerts
 import db
 import llm
-from dedupe import same_company
+from dedupe import company_key, company_names
 
 CANDIDATE_STATUSES = ('applied', 'interviewing', 'declined')
 BODY_LIMIT = 6000
@@ -94,14 +97,35 @@ def folder():
     return os.environ.get('DECLINE_FOLDER', '').strip()
 
 
+PARTIAL_MIN_LETTERS = 4
+
+
+def partial_match(a, b):
+    """One name is a substantial part of the other: its words appear in it,
+    whole and in order ("Example" in "Example Consulting | Part of Example
+    Group")."""
+    short, long = sorted((company_key(a).split(), company_key(b).split()), key=len)
+    if not short or len(''.join(short)) < PARTIAL_MIN_LETTERS:
+        return False
+    return any(long[i:i + len(short)] == short for i in range(len(long) - len(short) + 1))
+
+
 def candidates(company):
-    """Applications at `company` that a decline could be about."""
+    """(applications at `company` that a decline could be about, whether they
+    matched only on part of the name). The whole name first; a part of it
+    only when no application matches whole. Applications still open come
+    before ones already declined: a new decline is about an open one."""
     conn = db.get_connection()
     marks = ','.join('?' * len(CANDIDATE_STATUSES))
     rows = conn.execute(f'SELECT job_id, title, company, status FROM jobs WHERE status IN ({marks})',
                         CANDIDATE_STATUSES).fetchall()
     conn.close()
-    return [r for r in rows if same_company(r[2], company)]
+    names = company_names(company)
+    found = [r for r in rows if names & company_names(r[2])]
+    partial = not found
+    if partial:
+        found = [r for r in rows if partial_match(r[2], company)]
+    return ([r for r in found if r[3] != 'declined'] or found), partial
 
 
 def read_decline(message, ask, thread_size=1):
@@ -205,18 +229,27 @@ def handle(message, ask, thread_size=1):
     company = (facts.get('company') or '').strip()
     if not company:
         return None, f'Decline "{subject}" ({when}): no company could be read; nothing changed.', True
-    jobs = candidates(company)
+    jobs, partial = candidates(company)
     if not jobs:
         return None, f'Decline from {company} ({when}): no application at {company} on the board; nothing changed.', True
-    job_id = pick(facts, subject, body, jobs, ask)
+    # One application there: that is the one. Several: only the role the
+    # email names can tell them apart.
+    job_id = jobs[0][0] if len(jobs) == 1 else pick(facts, subject, body, jobs, ask)
     if not job_id:
+        titles = '; '.join(f'{t} ({c})' if partial else t for _, t, c, _ in jobs)
         return None, (f'Decline from {company} ({when}): could not tell which of {len(jobs)} '
-                      f'application(s) it is about; nothing changed.'), True
-    title, status = next((t, s) for j, t, _, s in jobs if j == job_id)
+                      f'applications it is about ({titles}); nothing changed.'), True
+    title, employer, status = next((t, c, s) for j, t, c, s in jobs if j == job_id)
     reason = (facts.get('reason') or 'No reason given').strip()
     file_decline(job_id, status, reason, source)
     moved = 'already in Declined, reason added' if status == 'declined' else 'moved to Declined'
-    return job_id, f'Decline: {title} at {company} - {moved}. Reason: {reason}', True
+    where = f'{employer} (the email says {company})' if partial else company
+    return job_id, f'Decline: {title} at {where} - {moved}. Reason: {reason}', True
+
+
+def resolved(line):
+    """Whether a summary line reports a decline filed on a job."""
+    return 'moved to Declined' in line or 'already in Declined' in line
 
 
 def ingest(imap_factory=None, ask=None):

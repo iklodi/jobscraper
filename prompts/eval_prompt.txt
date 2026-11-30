@@ -42,11 +42,10 @@ Whatever the score, you MUST determine:
 - "salary_estimate": An estimate of the salary range (e.g. "120k-150k {salary_currency}", "100k-120k {other_currency}", or a day rate for contract roles) based on the location, role, and typical market rates. Use the advert's own figure when it states one. If completely unknown, output "Unknown".
 - "salary_annual": the same estimate as one number - the middle of the range, as an annual gross amount converted to {salary_currency} (for a day rate, the rate times 200 working days). null only if salary_estimate is "Unknown".
 
-If your overall verdict is {min_score} or higher, you MUST also determine:
+Whatever your verdict, you MUST also determine:
 1. "is_recruiter": A boolean (true/false). Set to true if the job is posted by a recruiting/staffing agency (e.g. Optomi, Hays, Michael Page). Set to false if it's a direct role with the employing company.
-2. "hiring_manager_name": The full name of the hiring manager or recruiter, IF it is clearly stated in the job description. If not stated, output null.
+2. "hiring_manager_name": The full name of the hiring manager or recruiter, IF the job description names one - including the person named as the contact for questions about the role ("Renseignements", "Auskunft", "Kontakt", "For more information, contact ..."). Give the name only, without title or function. Null if no person is named (a team or a mailbox is not a person).
 3. "jd_language": The language the job description is primarily written in (e.g. "English", "French", "German").
-Below {min_score}, you may leave these three as null.
 
 Your response must be valid JSON in the following format:
 {

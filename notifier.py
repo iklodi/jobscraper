@@ -315,10 +315,13 @@ def optimizer_html(optimizer):
 
 
 def format_summary(duration, keyword_stats, eval_stats, status_counts, source_notes=None, run_started=None,
-                   optimizer=None):
+                   optimizer=None, decline_notes=None):
     """(plain text, HTML) of the nightly summary: the results first - scores,
     the new jobs on To Do and the near misses - then where the jobs came
     from, the board, and the run's notes and warnings."""
+    import declines
+    filed = [n for n in (decline_notes or []) if declines.resolved(n)]
+    unresolved = [n for n in (decline_notes or []) if not declines.resolved(n)]
     pass_mark = db.min_pass_score()
     near_mark = float(os.environ.get('NEAR_MISS_SCORE', 6))
     score_counts = {int(k): v for k, v in (eval_stats.get('score_counts') or {}).items()}
@@ -414,6 +417,14 @@ def format_summary(duration, keyword_stats, eval_stats, status_counts, source_no
         h.append(_h2('Search terms for the next run'))
         h.append(optimizer_html(optimizer))
 
+    # Last: the declines, and the decline emails no application was found for.
+    for heading, lines, colour in (('Declined', filed, '#374151'),
+                                   ('Decline emails not resolved', unresolved, '#b91c1c')):
+        if lines:
+            h.append(_h2(f'{heading} ({len(lines)})'))
+            items = ''.join(f'<li style="margin:3px 0;color:{colour};">{_md_inline(n)}</li>' for n in lines)
+            h.append(f'<ul style="padding-left:18px;margin:4px 0;font-size:13px;">{items}</ul>')
+
     h.append(f'<p style="margin-top:24px;font-size:13px;color:{MUTED};">'
              f'{_esc(duration)}{" · " + _esc(mode) + " mode" if mode else ""} · {_dashboard_html("", "Open the dashboard")}</p>')
     h.append('</div>')
@@ -448,6 +459,11 @@ def format_summary(duration, keyword_stats, eval_stats, status_counts, source_no
         t += [f"  {'+' if c['action'] == 'add' else '-'} {c['term']}: {c['reason']}" for c in optimizer.get('changes') or []]
         t.append('  ' + optimizer_state_text(optimizer))
         t.append('')
+    for heading, lines in (('Declined', filed), ('Decline emails not resolved', unresolved)):
+        if lines:
+            t.append(f'{heading} ({len(lines)}):')
+            t += [f'  - {n}' for n in lines]
+            t.append('')
     t.append(f'{duration} · {dashboard_url()}/')
     return '\n'.join(t), '\n'.join(h)
 
@@ -506,8 +522,9 @@ def send_email(subject, md_body, html_body=None):
 
 
 def send_email_summary(duration, keyword_stats, eval_stats, status_counts, source_notes=None,
-                       run_started=None, optimizer=None):
+                       run_started=None, optimizer=None, decline_notes=None):
     text, html_body = format_summary(duration, keyword_stats, eval_stats, status_counts, source_notes,
-                                     run_started=run_started, optimizer=optimizer)
+                                     run_started=run_started, optimizer=optimizer,
+                                     decline_notes=decline_notes)
     print("\n" + text + "\n")
     send_email('AI Job Scraper - Daily Summary', text, html_body)

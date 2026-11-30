@@ -90,3 +90,20 @@ def test_reevaluating_never_takes_a_job_off_to_do(board, monkeypatch):
         dashboard.bg_reevaluate(job_id, None, prior)
     now = statuses()
     assert (now['1'], now['2'], now['4']) == ('to_apply', 'to_apply', 'failed')
+
+
+def test_a_regeneration_request_and_its_instructions_reach_the_timeline(tmp_path, monkeypatch):
+    import app
+    import db
+    monkeypatch.setattr(db, 'DB_FILE', str(tmp_path / 'jobs.db'))
+    db.init_db()
+    db.add_job('1', 'Architect', 'Example', '', 'text', 'x')
+    monkeypatch.setattr(app, 'bg_generate', lambda *a, **k: None)
+    app.app.test_client().post('/api/jobs/1/regenerate', json={
+        'instructions': ' Company name in the file name: Example ', 'cl_language': 'French'})
+    conn = db.get_connection()
+    entry = conn.execute("SELECT event_type, note FROM job_history WHERE job_id = '1' "
+                         "AND event_type = 'regenerate_requested'").fetchone()
+    conn.close()
+    assert tuple(entry) == ('regenerate_requested',
+                            'Cover letter language: French\nInstructions: Company name in the file name: Example')

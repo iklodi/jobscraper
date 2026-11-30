@@ -113,11 +113,16 @@ DEFAULT_TRUNK = '0'
 # note: the rule, as the writing prompt states it.
 LETTER_FORMULAS = {
     'french': {'dear': None, 'team': 'Madame, Monsieur,', 'closing': 'Cordialement,',
+               'date_line': 'le {date}', 'first_of_month': '1er',
+               'titles': {'female': 'Madame', 'male': 'Monsieur'},
+               'named': {'female': 'Madame {surname},', 'male': 'Monsieur {surname},'},
                'formal': ('madame', 'monsieur', 'bonjour madame', 'bonjour monsieur'),
                'note': 'Greeting: never "Cher", "Chère" or a first name - the reader is a stranger. '
                        'Write "Madame," or "Monsieur," only if the advert gives the person\'s title '
                        '(Mme, M.), otherwise "Madame, Monsieur,".'},
     'german': {'dear': 'Guten Tag', 'team': 'Sehr geehrte Damen und Herren,', 'closing': 'Mit freundlichen Grüßen',
+               'titles': {'female': 'Frau', 'male': 'Herr'},
+               'named': {'female': 'Sehr geehrte Frau {surname},', 'male': 'Sehr geehrter Herr {surname},'},
                'familiar': ('liebe ', 'lieber ', 'hallo ', 'hi '),
                'note': 'Greeting: never "Liebe", "Lieber" or "Hallo" - the reader is a stranger. Write '
                        '"Sehr geehrte Frau <surname>," or "Sehr geehrter Herr <surname>," only if the advert '
@@ -206,6 +211,33 @@ def languages(country):
 
 def letter_date_format(country):
     return info(country).get('date', DEFAULT_DATE)
+
+
+def letter_date(language, day, place=None):
+    """The date line of a letter not in English: the sender's town, then the
+    date written out in the letter's language (Babel's long form) - "Sion, le
+    1er décembre 2026", "Sion, 30. November 2026", "Sion, 30 novembre 2026".
+    None when the language is unknown."""
+    from babel.dates import format_date
+    lang = (language or '').lower()
+    code = next((c for name, c in LANGUAGE_CODES.items() if name in lang), None)
+    if not code:
+        return None
+    try:
+        text = format_date(day, format='long', locale=code.lower())
+    except Exception:
+        return None
+    forms = letter_formulas(language) or {}
+    if day.day == 1 and forms.get('first_of_month'):
+        text = forms['first_of_month'] + text[1:]
+    text = forms.get('date_line', '{date}').format(date=text)
+    return f'{place}, {text}' if place else text[0].upper() + text[1:]
+
+
+def surname(name):
+    """Everything after the first name: "Jean-Pierre de la Tour" -> "de la Tour"."""
+    words = (name or '').split()
+    return ' '.join(words[1:]) if len(words) >= 2 else None
 
 
 def letter_formulas(language, country=None):

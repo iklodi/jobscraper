@@ -229,16 +229,19 @@ async def main():
         print(f"Duplicate sweep failed: {e}")
 
     # LinkedIn's application-status emails (#19): read-only, either mode.
+    # Declines, filed or not, close the summary email in a section of their own.
+    decline_notes = []
     if alerts.configured():
         try:
-            source_notes.extend(outcomes.ingest())
+            for line in outcomes.ingest():
+                (decline_notes if 'declined' in line.lower() else source_notes).append(line)
         except Exception as e:
             print(f"Reading application updates failed: {e}")
             source_notes.append(f"⚠️ Reading application updates failed: {e}")
     # Employers' declines, filed by the candidate under DECLINE_FOLDER.
     if declines.configured():
         try:
-            source_notes.extend(declines.ingest())
+            decline_notes.extend(declines.ingest())
         except Exception as e:
             print(f"Reading decline emails failed: {e}")
             source_notes.append(f"⚠️ Reading decline emails failed: {e}")
@@ -308,7 +311,7 @@ async def main():
 
     notifier.send_email_summary(duration_str, keyword_stats, eval_stats, status_counts,
                                 source_notes=source_notes, run_started=run_started,
-                                optimizer=optimizer_report)
+                                optimizer=optimizer_report, decline_notes=decline_notes)
     progress_tracker.clear_status()
 
 if __name__ == '__main__':

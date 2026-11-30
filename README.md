@@ -95,12 +95,15 @@ and left alone.
 Employers decline by email in any wording, from an applicant-tracking system,
 a recruiter or the hiring manager. File those emails under a label of their
 own and set `DECLINE_FOLDER` to it. Each run, an AI model reads every new one
-for the company, the role and the reason, and picks the application from your
-jobs at that company in Applied, Interviewing or Declined. A match moves it to
+for the company, the role and the reason, and looks for your applications at
+that company in Applied, Interviewing or Declined - by the whole name, else by
+a substantial part of it. Exactly one is the application declined; with
+several, the role the email names decides, if it does. A match moves it to
 Declined, with the reason in its notes and where it was found (sender,
 subject, date, folder) in its history. Labelling a Gmail conversation labels
 all of it, so a whole conversation counts as one email: its newest message.
-Anything uncertain changes nothing and is listed in the summary email. The
+Anything uncertain changes nothing. The summary email ends with the
+applications declined and the decline emails that could not be resolved. The
 first run looks `DECLINE_LOOKBACK_DAYS` (90) back.
 
 ## Where you will work

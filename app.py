@@ -219,6 +219,10 @@ _writing_lock = threading.Lock()
 WRITING_STEPS = {}
 
 
+# Jobs whose writing was asked to stop: the generator stops at its next step.
+STOP_WRITING = set()
+
+
 def writing_step(job_id, message):
     import time
     with _writing_lock:
@@ -422,11 +426,33 @@ def bg_generate(job_id, instructions, cv_language=None, cl_language=None):
         importlib.reload(locales)
         importlib.reload(cv_norms)
         importlib.reload(generator)          # same reason as run_applier_bg
-        asyncio.run(generator.generate_for_job(job_id, instructions, final_status=None,
-                                               cv_language=cv_language, cl_language=cl_language,
-                                               on_progress=lambda message: writing_step(job_id, message)))
+        def progress(message):
+            if job_id in STOP_WRITING:
+                raise generator.Stopped()
+            writing_step(job_id, message)
+        try:
+            asyncio.run(generator.generate_for_job(job_id, instructions, final_status=None,
+                                                   cv_language=cv_language, cl_language=cl_language,
+                                                   on_progress=progress))
+        except generator.Stopped:
+            print(f"Writing stopped for {job_id}.")
+            record_request(job_id, 'writing_stopped')
     finally:
+        with _writing_lock:
+            STOP_WRITING.discard(job_id)
         mark_writing([job_id], on=False)
+
+
+@app.route('/api/jobs/<job_id>/stop-writing', methods=['POST'])
+def stop_writing(job_id):
+    """Stop writing a job's documents at the next step; earlier documents
+    are put back."""
+    if job_id not in WRITING:
+        return jsonify({'success': False, 'error': 'Its documents are not being written.'}), 409
+    with _writing_lock:
+        STOP_WRITING.add(job_id)
+    writing_step(job_id, 'Stopping after the current step...')
+    return jsonify({'success': True})
 
 
 def language_choice(value):

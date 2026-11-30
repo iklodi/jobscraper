@@ -765,7 +765,9 @@ function renderJobDetails(job) {
         actionSection = `<div style="padding: 15px; margin-bottom: 20px; background: rgba(0,150,255,0.1); border-left: 3px solid var(--primary-color); border-radius: 4px;">
             ⏳ <strong>${job.status === 'evaluating' ? 'Re-evaluating job' : 'Writing documents'}...</strong><br>
             <small>This usually takes one to three minutes. The job stays in its column; the data will update automatically.</small>
-            ${job.status === 'evaluating' ? '' : `<ol id="writing-steps" class="writing-steps">${writingStepsHtml(job)}</ol>`}
+            ${job.status === 'evaluating' ? '' : `<ol id="writing-steps" class="writing-steps">${writingStepsHtml(job)}</ol>
+            <button class="btn" id="stop-writing-${jobId}" style="margin-top: 8px;" onclick="stopWriting('${jobId}')"
+                ${(job.writing_steps || []).some(s => s[1].startsWith('Stopping')) ? 'disabled' : ''}>⏹ Stop</button>`}
         </div>`;
     } else {
         // The applier writes its screenshots into the same folder as the CV
@@ -986,6 +988,8 @@ function renderJobDetails(job) {
             }
             if (h.event_type === 'status_change') {
                 return `<li><strong>${dateStr}:</strong> Moved to <em>${h.new_status}</em></li>`;
+            } else if (h.event_type === 'writing_stopped') {
+                return `<li><strong>${dateStr}:</strong> Writing stopped; the earlier documents were kept</li>`;
             } else if (h.event_type === 'regenerate_requested' || h.event_type === 'reevaluate_requested') {
                 // What was asked on the dashboard, with the instructions given.
                 const what = h.event_type === 'regenerate_requested' ? 'Regeneration requested' : 'Re-evaluation requested';
@@ -2376,6 +2380,19 @@ window.continueApply = async function(jobId) {
     }
 };
 
+
+// Stop writing a job's documents: the server stops at the next step and puts
+// the earlier documents back.
+window.stopWriting = async function(jobId) {
+    const button = document.getElementById(`stop-writing-${jobId}`);
+    if (button) { button.disabled = true; button.textContent = 'Stopping...'; }
+    try {
+        await fetch(`/api/jobs/${jobId}/stop-writing`, { method: 'POST' });
+    } catch (e) {
+        console.log('Stop failed: ' + e);
+        if (button) { button.disabled = false; button.textContent = '⏹ Stop'; }
+    }
+};
 
 // The steps of a generation so far: done ones with a tick and how long they
 // took, the current one with a spinner and how long it has been running.

@@ -310,3 +310,75 @@ def test_a_contact_named_in_the_advert_becomes_the_addressee(tmp_path, monkeypat
     conn.close()
     assert generator.addressee('1', 'Jane Doe', {'addressee_name': 'Jean Exemple'}) == 'Jane Doe'   # scorer's wins
     assert generator.addressee('1', None, {'addressee_name': 'Recrutement'}) is None              # not a full name
+
+
+def test_a_conversion_that_writes_no_pdf_is_retried_then_raises(tmp_path, monkeypatch):
+    import subprocess
+    docx = tmp_path / 'cv.docx'
+    docx.write_bytes(b'x')
+    calls = []
+
+    def run(cmd, **kw):
+        calls.append(cmd)
+        if len(calls) == 2:
+            (tmp_path / 'cv.pdf').write_bytes(b'%PDF')
+    monkeypatch.setattr(subprocess, 'run', run)
+    monkeypatch.setattr(generator, 'pdf_fallback_fonts', lambda path: [])
+    monkeypatch.setattr('time.sleep', lambda s: None)
+    assert generator.convert_to_pdf_libreoffice(str(docx)).endswith('cv.pdf') and len(calls) == 2
+    (tmp_path / 'cv.pdf').unlink()
+    calls.clear()
+    monkeypatch.setattr(subprocess, 'run', lambda cmd, **kw: calls.append(cmd))
+    with pytest.raises(RuntimeError):
+        generator.convert_to_pdf_libreoffice(str(docx))
+    assert len(calls) == generator.SOFFICE_ATTEMPTS
+
+
+def test_fitting_stops_and_restores_the_cv_when_no_pdf_can_be_made(tmp_path):
+    docx = tmp_path / 'cv.docx'
+    doc = Document()
+    doc.add_paragraph('text')
+    doc.save(docx)
+    before = docx.read_bytes()
+
+    def fail(path):
+        raise RuntimeError('no PDF')
+    assert generator.fit_to_pages(str(docx), 2, convert=fail, count=lambda p: 3) == (None, None)
+    assert docx.read_bytes() == before
+
+
+def test_a_stopped_generation_puts_the_earlier_documents_back(tmp_path, monkeypatch):
+    import asyncio
+    monkeypatch.setattr(generator, 'OUTPUT_DIR', str(tmp_path))
+    old = tmp_path / '20260101_Example_1'
+    old.mkdir()
+    (old / 'cv.pdf').write_text('old')
+
+    async def stopped_midway(job_id, *args):
+        generator.set_aside_previous(job_id)
+        (tmp_path / '20260102_Example_1').mkdir()          # the new, unfinished folder
+        raise generator.Stopped()
+    monkeypatch.setattr(generator, '_generate_for_job', stopped_midway)
+    with pytest.raises(generator.Stopped):
+        asyncio.run(generator.generate_for_job('1'))
+    assert (old / 'cv.pdf').read_text() == 'old'
+    assert not (tmp_path / '20260102_Example_1').exists()
+
+    async def finished(job_id, *args):
+        generator.set_aside_previous(job_id)
+        (tmp_path / '20260102_Example_1').mkdir()
+        return True
+    monkeypatch.setattr(generator, '_generate_for_job', finished)
+    assert asyncio.run(generator.generate_for_job('1')) is True
+    assert sorted(p.name for p in tmp_path.iterdir()) == ['.previous', '20260102_Example_1']
+    assert list((tmp_path / '.previous').iterdir()) == []
+
+
+def test_stop_is_asked_only_of_a_job_being_written(monkeypatch):
+    import app
+    client = app.app.test_client()
+    assert client.post('/api/jobs/x/stop-writing').status_code == 409
+    monkeypatch.setattr(app, 'WRITING', {'x'})
+    monkeypatch.setattr(app, 'STOP_WRITING', set())
+    assert client.post('/api/jobs/x/stop-writing').get_json() == {'success': True}
+    assert app.STOP_WRITING == {'x'}

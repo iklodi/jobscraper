@@ -1046,19 +1046,48 @@ def pdf_fallback_fonts(pdf_path):
     return sorted(found)
 
 
+SOFFICE_ATTEMPTS = 3
+
+
+def soffice_lock():
+    """One LibreOffice conversion at a time, across threads, module reloads
+    and processes (the dashboard and the nightly run): a second headless
+    soffice started while one runs on the same user profile exits without
+    writing anything. A file lock, released when the file closes."""
+    import contextlib
+    import tempfile
+
+    @contextlib.contextmanager
+    def held():
+        try:
+            import fcntl
+        except ImportError:                  # Windows: no lock
+            yield
+            return
+        with open(os.path.join(tempfile.gettempdir(), 'jobscraper-soffice.lock'), 'w') as f:
+            fcntl.flock(f, fcntl.LOCK_EX)
+            yield
+    return held()
+
+
 def convert_to_pdf_libreoffice(docx_path):
+    """The .docx as a PDF beside it. Raises RuntimeError when LibreOffice
+    wrote none, after SOFFICE_ATTEMPTS tries."""
+    import time
     pdf_dir = os.path.dirname(docx_path)
     soffice_path = os.environ.get('SOFFICE_PATH', '/Applications/LibreOffice.app/Contents/MacOS/soffice')
-    subprocess.run([
-        soffice_path,
-        '--headless',
-        '--convert-to', 'pdf',
-        '--outdir', pdf_dir,
-        docx_path
-    ], check=True, env=soffice_env(),
-       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-
     pdf_path = os.path.splitext(docx_path)[0] + '.pdf'
+    with soffice_lock():
+        for attempt in range(SOFFICE_ATTEMPTS):
+            started = time.time()
+            subprocess.run([soffice_path, '--headless', '--convert-to', 'pdf', '--outdir', pdf_dir, docx_path],
+                           env=soffice_env(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            # A PDF left from an earlier run does not count.
+            if os.path.exists(pdf_path) and os.path.getmtime(pdf_path) >= started - 1:
+                break
+            time.sleep(2)
+        else:
+            raise RuntimeError(f'LibreOffice wrote no PDF of {os.path.basename(docx_path)}')
     substituted = pdf_fallback_fonts(pdf_path)
     if substituted:
         print(f"  -> WARNING: {os.path.basename(pdf_path)} fell back to "
@@ -1121,7 +1150,12 @@ def fit_to_pages(docx_path, pages, convert=None, count=None, on_try=None):
             if on_try:
                 on_try(round(scale * 100))
             scale_docx(docx_path, scale, source=original)
-            convert(docx_path)
+            try:
+                convert(docx_path)
+            except Exception:
+                # No PDF to measure: the document goes back as it was.
+                shutil.copyfile(original, docx_path)
+                return None, None
             got = count(pdf)
             if got and got <= pages:
                 return scale, got
@@ -1141,8 +1175,81 @@ def _record_failure(cursor, job_id, failure_status, why):
                        (job_id, f'The documents could not be written: {why}', datetime.datetime.now()))
 
 
+class Stopped(BaseException):
+    """Raised by `on_progress` to stop a generation at its next step. A
+    BaseException, so the generator's own `except Exception` guards (a failed
+    translation, a failed conversion) never swallow it."""
+
+
+PREVIOUS_DIR = '.previous'
+
+
+def _previous_dir():
+    return os.path.join(OUTPUT_DIR, PREVIOUS_DIR)
+
+
+def set_aside_previous(job_id):
+    """Move the job's earlier documents out of the way (not delete them),
+    so a generation that does not finish can put them back."""
+    import shutil
+    if not os.path.isdir(OUTPUT_DIR):
+        return
+    os.makedirs(_previous_dir(), exist_ok=True)
+    for d in os.listdir(OUTPUT_DIR):
+        if d.endswith(f'_{job_id}'):
+            target = os.path.join(_previous_dir(), d)
+            if os.path.exists(target):
+                shutil.rmtree(target, ignore_errors=True)
+            try:
+                shutil.move(os.path.join(OUTPUT_DIR, d), target)
+            except Exception as ex:
+                print(f"Could not set aside old directory {d}: {ex}")
+
+
+def restore_previous(job_id):
+    """A generation that did not finish: its partial folder goes, and the
+    documents set aside come back. Nothing happens when none were set aside."""
+    import shutil
+    held = [d for d in os.listdir(_previous_dir()) if d.endswith(f'_{job_id}')] \
+        if os.path.isdir(_previous_dir()) else []
+    if not held:
+        return False
+    for d in os.listdir(OUTPUT_DIR):
+        if d.endswith(f'_{job_id}'):
+            shutil.rmtree(os.path.join(OUTPUT_DIR, d), ignore_errors=True)
+    for d in held:
+        shutil.move(os.path.join(_previous_dir(), d), os.path.join(OUTPUT_DIR, d))
+    return True
+
+
+def drop_previous(job_id):
+    import shutil
+    if os.path.isdir(_previous_dir()):
+        for d in os.listdir(_previous_dir()):
+            if d.endswith(f'_{job_id}'):
+                shutil.rmtree(os.path.join(_previous_dir(), d), ignore_errors=True)
+
+
 async def generate_for_job(job_id, custom_instructions=None, final_status='generated',
                            cv_language=None, cl_language=None, on_progress=None):
+    """Write the job's CV and cover letter (see `_generate_for_job`). The
+    earlier documents are kept aside while it runs: dropped when it
+    finishes, put back when it fails or is stopped (`Stopped`)."""
+    try:
+        ok = await _generate_for_job(job_id, custom_instructions, final_status,
+                                     cv_language, cl_language, on_progress)
+    except BaseException:
+        restore_previous(job_id)
+        raise
+    if ok:
+        drop_previous(job_id)
+    else:
+        restore_previous(job_id)
+    return ok
+
+
+async def _generate_for_job(job_id, custom_instructions=None, final_status='generated',
+                            cv_language=None, cl_language=None, on_progress=None):
     """Write the job's CV and cover letter.
 
     By default both follow the advert's language: the CV is written in English
@@ -1263,15 +1370,15 @@ async def generate_for_job(job_id, custom_instructions=None, final_status='gener
         safe_company = file_company(texts, company)
         job_dir = os.path.join(OUTPUT_DIR, f"{today}_{safe_company}_{job_id}")
         
-        import shutil
-        if os.path.exists(OUTPUT_DIR):
+        # The first attempt sets the earlier documents aside; a retry for
+        # length replaces its own folder.
+        if attempt == 1:
+            set_aside_previous(job_id)
+        else:
+            import shutil
             for d in os.listdir(OUTPUT_DIR):
                 if d.endswith(f"_{job_id}"):
-                    try:
-                        shutil.rmtree(os.path.join(OUTPUT_DIR, d))
-                    except Exception as ex:
-                        print(f"Could not delete old directory {d}: {ex}")
-                        
+                    shutil.rmtree(os.path.join(OUTPUT_DIR, d), ignore_errors=True)
         os.makedirs(job_dir, exist_ok=True)
         
         job_norms = cv_norms.for_job(stored_country, location, texts.get('company_hq'),
@@ -1347,6 +1454,8 @@ async def generate_for_job(job_id, custom_instructions=None, final_status='gener
                     print(f"Fitted the CV to {fitted} page(s): text at {round(scale * 100)}%.")
                     norm_notes.append(f'fitted to {page_limit} page{"s" if page_limit > 1 else ""}: '
                                       f'text and spacing at {round(scale * 100)}%')
+                elif fitted is None:
+                    norm_notes.append('the CV could not be fitted to the page limit: its PDF could not be made')
                 else:
                     norm_notes.append(f'the CV is {fitted} pages even with text at '
                                       f'{round(FIT_SCALES[-1] * 100)}%, over the {page_limit} set in CV_MAX_PAGES')
@@ -1358,6 +1467,23 @@ async def generate_for_job(job_id, custom_instructions=None, final_status='gener
                 break
         else:
             break
+
+    # Every document must have its PDF: one a failed conversion left out is
+    # made again, and one that still fails is said in the job's history,
+    # never passed over as finished.
+    for docx in (new_cv_docx, new_cl_docx):
+        pdf = os.path.splitext(docx)[0] + '.pdf'
+        if not os.path.exists(pdf) or os.path.getmtime(pdf) < os.path.getmtime(docx):
+            try:
+                step(f'Converting {os.path.basename(docx)} to PDF again')
+                convert_to_pdf_libreoffice(docx)
+            except Exception as e:
+                print(f"PDF conversion failed again: {e}")
+                cursor.execute("""INSERT INTO job_history (job_id, event_type, note, created_at)
+                                  VALUES (?, 'note_added', ?, ?)""",
+                               (job_id, f"No PDF of {os.path.basename(docx)}: LibreOffice did not convert it. "
+                                        f"Regenerate, or export it from Word.", datetime.datetime.now()))
+                conn.commit()
 
     if cv_norms.dossier_wanted(job_norms):
         dossier = os.path.join(job_dir, document_name('Dossier', safe_company, today, '.pdf'))

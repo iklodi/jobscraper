@@ -22,6 +22,7 @@
                 <button id="add-job-btn" class="btn-add" title="Add a job by URL"
                         onclick="openAddJob()" aria-label="Add a job by URL">+</button>
                 <button class="btn" onclick="openSettings()" title="Edit search keywords and scoring rules">⚙️ Search Settings</button>
+                <button class="btn" onclick="openOrpExport()" title="Export a month's applications for the unemployment office (ORP)">🗂 ORP export</button>
                 <button class="btn" onclick="pullUpdates(this)">☁️ Pull Updates</button>
                 <button class="btn" onclick="manualRefresh(this)">🔄 Refresh</button>
                 <div class="pipeline-controls">
@@ -268,6 +269,24 @@
                           color: var(--text-secondary);"></span>
                 </div>
             </div>
+        </div>
+    </div>
+
+    <!-- ORP export Modal -->
+    <div id="orp-modal" class="modal">
+        <div class="modal-content glass-panel" style="max-width: 520px;">
+            <span class="close-btn" onclick="closeOrpExport()">&times;</span>
+            <h2 style="margin-bottom: 0.4rem;">ORP export</h2>
+            <h3 style="margin-bottom: 1.2rem;">Writes the applications sent in a month as a file, with
+                instructions for an assistant to enter them as proofs of job search. Exporting a month
+                again keeps what was already marked as entered.</h3>
+            <div style="display: flex; gap: 10px; align-items: center;">
+                <input type="month" id="orp-month" class="orp-month">
+                <button class="btn btn-primary" id="orp-submit" onclick="submitOrpExport()">Export</button>
+                <button class="btn" onclick="closeOrpExport()">Close</button>
+            </div>
+            <div id="orp-status" style="display: none; margin-top: 1rem; font-size: 0.9rem;
+                 color: var(--text-secondary); line-height: 1.5; word-break: break-all;"></div>
         </div>
     </div>
 

@@ -74,11 +74,13 @@ GEN_SCHEMA = {
         'file_company': {'type': ['string', 'null']},
         # The person the advert names, when the scorer recorded none.
         'addressee_name': {'type': ['string', 'null']},
+        # CV norms the candidate's instructions ask for.
+        'norms_country': {'type': ['string', 'null']},
     },
     'required': ['cv_summary', 'cv_replacements', 'cv_removals',
                  'cover_letter_body', 'company_hq', 'display_company', 'headquarters_country',
                  'hiring_manager_gender', 'office_street', 'office_postcode', 'file_company',
-                 'addressee_name'],
+                 'addressee_name', 'norms_country'],
 }
 
 
@@ -828,6 +830,39 @@ def addressee(job_id, stored, texts):
     return found
 
 
+EUROPEAN_REGIONS = ('dach', 'uk_ireland', 'southern_europe_benelux', 'nordics')
+
+
+def asked_norms_country(value):
+    """The locales country whose CV norms the instructions asked for (the
+    model's `norms_country`): a country, or "Europe" - the candidate's home
+    country when it is European. None when nothing usable was asked."""
+    value = str(value or '').strip()
+    if value.lower() in ('', 'null', 'none'):
+        return None
+    if value.lower() in ('europe', 'eu', 'european', 'european union'):
+        home = locales.home_country()
+        return home if cv_norms.region_of(home) in EUROPEAN_REGIONS else None
+    return locales.country_of(value)
+
+
+def job_cv_norms(texts, stored_country, location, arrangement, language):
+    """The CV norms once the model has answered. Norms the instructions ask
+    for win. Otherwise the job's country, then its location, then the office
+    the letter goes to - except for a remote job, whose letter goes to the
+    headquarters: a remote job's CV follows where it says it is, else
+    HOME_COUNTRY, never the headquarters' country."""
+    asked = asked_norms_country((texts or {}).get('norms_country'))
+    if asked:
+        norms = cv_norms.for_job(asked, language=language)
+        if norms:
+            norms['reasons'].append('as the instructions asked')
+        return norms
+    remote = arrangement == 'remote' or bool(re.search(r'\bremote\b', location or '', re.I))
+    places = (stored_country, location) + (() if remote else ((texts or {}).get('company_hq'),))
+    return cv_norms.for_job(*places, hq_country=(texts or {}).get('headquarters_country'), language=language)
+
+
 def gender_of(value):
     value = str(value or '').strip().lower()
     return value if value in ('female', 'male') else None
@@ -1327,8 +1362,8 @@ async def _generate_for_job(job_id, custom_instructions=None, final_status='gene
     # The job's regional CV norms (cv_norms.py): first from its location; the
     # employer's headquarters, known once the model has answered, can still
     # drop the photo. CV_PAGE_LIMIT=template keeps the template's own length.
-    stored_country = conn.execute('SELECT country FROM jobs WHERE job_id = ?', (job_id,)).fetchone()
-    stored_country = stored_country[0] if stored_country else None
+    stored = conn.execute('SELECT country, work_arrangement FROM jobs WHERE job_id = ?', (job_id,)).fetchone()
+    stored_country, arrangement = stored if stored else (None, None)
     if not jd_language:
         # The scorer left the advert's language blank: read it off the advert,
         # or both documents would come out in English.
@@ -1381,8 +1416,7 @@ async def _generate_for_job(job_id, custom_instructions=None, final_status='gene
                     shutil.rmtree(os.path.join(OUTPUT_DIR, d), ignore_errors=True)
         os.makedirs(job_dir, exist_ok=True)
         
-        job_norms = cv_norms.for_job(stored_country, location, texts.get('company_hq'),
-                                     hq_country=texts.get('headquarters_country'), language=jd_language) or norms
+        job_norms = job_cv_norms(texts, stored_country, location, arrangement, jd_language) or norms
         cv_term = (job_norms or {}).get('file_term', 'CV')            # "Resume" in North America
         new_cv_docx = os.path.join(job_dir, document_name(cv_term, safe_company, today, '.docx'))
         new_cl_docx = os.path.join(job_dir, document_name('CoverLetter', safe_company, today, '.docx'))

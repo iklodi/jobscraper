@@ -75,6 +75,7 @@ CARD_COLUMNS = (
     'job_id', 'title', 'company', 'location', 'link', 'score', 'status', 'created_at',
     'estimated_salary', 'is_recruiter', 'is_promoted', 'apply_url', 'apply_type', 'source',
     'jd_language', 'hiring_manager_name', 'fetch_attempts', 'track', 'scored_by', 'salary_annual',
+    'country',
 )
 DETAIL_COLUMNS = CARD_COLUMNS + ('reasoning', 'description', 'application_notes', 'factor_scores')
 
@@ -104,6 +105,10 @@ def _run_flags(j_dict, queued, applying, paused):
     j_dict['apply_queued'] = job_id in queued
     j_dict['applying'] = job_id in applying
     j_dict['waiting_login'] = job_id in paused
+    # A job abroad shows its country's flag (locales.foreign_flag).
+    import locales
+    flag = locales.foreign_flag(j_dict.get('country'), j_dict.get('location'))
+    j_dict['flag'], j_dict['flag_country'] = flag if flag else (None, None)
     return j_dict
 
 
@@ -638,6 +643,22 @@ def get_locale():
     import locales
     main = ['English'] + [l for l in locales.languages(locales.home_country()) if l != 'English']
     return jsonify({'main_languages': main})
+
+
+@app.route('/api/orp/export', methods=['POST'])
+def orp_export_month():
+    """Write the month's applications for the unemployment office
+    (orp_export.py): a CSV and its instructions under CVS_DIR/orp."""
+    import importlib
+    import orp_export
+    importlib.reload(orp_export)
+    month = str((request.get_json(silent=True) or {}).get('month') or '').strip()
+    try:
+        return jsonify({'success': True, **orp_export.export(month)})
+    except ValueError:
+        return jsonify({'success': False, 'error': 'Give the month as YYYY-MM.'}), 400
+    except Exception as e:
+        return jsonify({'success': False, 'error': str(e)}), 500
 
 
 @app.route('/api/mode', methods=['GET'])

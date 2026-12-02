@@ -652,7 +652,10 @@ function jobMetaTags(job, columnStatus) {
     const recruiterStr = job.is_recruiter ? '🤝 Recruiter' : (job.is_recruiter === 0 ? '🎯 Direct' : '');
 
     let metaHtml = '';
-    if (job.location) metaHtml += `<span class="meta-tag">📍 ${job.location}</span>`;
+    // A job abroad shows its country's flag in place of the pin.
+    if (job.location) metaHtml += job.flag
+        ? `<span class="meta-tag" title="${String(job.flag_country || '').replace(/"/g, '&quot;')}">${job.flag} ${job.location}</span>`
+        : `<span class="meta-tag">📍 ${job.location}</span>`;
     if (salaryStr !== 'Unknown') metaHtml += `<span class="meta-tag">💰 ${salaryStr}</span>`;
     if (recruiterStr) metaHtml += `<span class="meta-tag">${recruiterStr}</span>`;
     // Promoted listings are paid placements, so the evaluator marks them down.
@@ -1170,6 +1173,47 @@ window.manualRefresh = async function(btn) {
         btn.disabled = false;
     }, 500);
 }
+
+// ORP export: a month's applications, written for the unemployment office.
+window.openOrpExport = function() {
+    const input = document.getElementById('orp-month');
+    if (!input.value) {                       // last month by default
+        const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - 1);
+        input.value = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
+    }
+    document.getElementById('orp-status').style.display = 'none';
+    document.getElementById('orp-modal').classList.add('active');
+};
+
+window.closeOrpExport = function() {
+    document.getElementById('orp-modal').classList.remove('active');
+};
+
+window.submitOrpExport = async function() {
+    const status = document.getElementById('orp-status');
+    const button = document.getElementById('orp-submit');
+    const show = (text) => { status.textContent = text; status.style.display = 'block'; };
+    button.disabled = true;
+    try {
+        const response = await fetch('/api/orp/export', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ month: document.getElementById('orp-month').value }),
+        });
+        const data = await response.json();
+        if (!data.success) {
+            show(data.error || 'The export failed.');
+        } else {
+            let text = data.rows + ' application' + (data.rows === 1 ? '' : 's') + ' written to ' + data.path + '.';
+            if (data.already_entered) text += ' ' + data.already_entered + ' already marked as entered.';
+            if (data.without_town) text += ' ' + data.without_town + ' without a town (the assistant looks it up).';
+            text += ' Instructions: ' + data.instructions;
+            show(text);
+        }
+    } catch (e) {
+        show('Network error during the export.');
+    }
+    button.disabled = false;
+};
 
 window.pullUpdates = async function(btn) {
     const origText = btn.textContent;

@@ -72,3 +72,11 @@ def test_the_language_menu_starts_with_the_home_countrys(monkeypatch):
         'main_languages': ['English', 'Dutch', 'French', 'German']}
     monkeypatch.delenv('HOME_COUNTRY')
     assert app.app.test_client().get('/api/locale').get_json() == {'main_languages': ['English']}
+
+
+def test_a_job_abroad_gets_its_flag_and_one_at_home_none(monkeypatch):
+    monkeypatch.setenv('HOME_COUNTRY', 'Switzerland')
+    assert locales.foreign_flag('Denmark', 'Example Municipality (Hybrid)') == ('🇩🇰', 'Denmark')
+    assert locales.foreign_flag(None, 'Paris, France') == ('🇫🇷', 'France')        # from the location
+    assert locales.foreign_flag('Switzerland', 'Bern') is None
+    assert locales.foreign_flag(None, 'Fully remote') is None

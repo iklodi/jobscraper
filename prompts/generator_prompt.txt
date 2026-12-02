@@ -38,6 +38,8 @@ Task 7: The person the letter goes to is: {hiring_manager}. If that is "not know
 
 Task 8: "file_company": the company name to use in the documents' file names, ONLY when my custom instructions say what it should be (e.g. "company name in file name should be X" -> "X"); null otherwise.
 
+Task 9: "norms_country": ONLY when my custom instructions ask for the CV conventions of a country or region ("use Swiss norms", "European norms rather than US ones"), the country they name, or "Europe" for European norms in general; null otherwise.
+
 Task 6: Give the country where the company (the actual employer, or the agency if no employer can be identified) is headquartered, from your knowledge or the JD, as "headquarters_country"; null if you do not know.
 
 CRITICAL TONE INSTRUCTIONS (COVER LETTER):
@@ -71,5 +73,6 @@ Your response must be valid JSON in this format:
     "office_street": "Street and number from the advert, or null",
     "office_postcode": "Postcode from the advert, or null",
     "file_company": "Name for the file names from my custom instructions, or null",
-    "addressee_name": "Full name of the contact named in the advert, or null"
+    "addressee_name": "Full name of the contact named in the advert, or null",
+    "norms_country": "Country (or Europe) whose CV norms my instructions ask for, or null"
 }

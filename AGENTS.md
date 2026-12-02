@@ -400,7 +400,11 @@ state, a UK personal statement, AU/NZ referees line, the DACH dossier, and
 warnings (Japan's Rirekisho is not generated). `for_job` picks the job's
 region from its location, else HOME_COUNTRY, and drops the photo when a
 US/UK-headquartered employer hires in English in a photo-standard country
-(the model reports `headquarters_country`). The generator applies them:
+(the model reports `headquarters_country`). After the model answers they are
+picked again (`job_cv_norms`): norms the regeneration instructions ask for
+win (`norms_country`, "Europe" meaning HOME_COUNTRY when it is European);
+a remote job never takes its headquarters' norms, though its letter is
+addressed there. The generator applies them:
 `prompt_block` instructs the model; `apply_cv_norms` removes the photo and
 personal-detail lines, adds a nationality line (from profile.yaml) or the
 referees line; the file is named `_Resume` in North America; the page limit
@@ -504,6 +508,21 @@ documents written for it (`documents`: each .docx, or the PDF when there is no
 stored per job in `job_chat_messages` - a question with its answer, never a
 question no model answered - shown when the job is opened
 (`GET /api/jobs/<id>/chat`) and kept until Clear (`DELETE`).
+
+### `orp_export.py` — a month's applications for the unemployment office
+The dashboard's ORP export (`/api/orp/export`, or `python orp_export.py
+YYYY-MM`) writes `CVS_DIR/orp/<month>.csv`: one row per job first moved to
+Applied that month, in the fields of Job-Room's proof-of-search form (date,
+"Par voie électronique", employer and address, contact, position, link,
+workload, interview, result from the board's status today, and the
+employer's reason when it declined), and
+`INSTRUCTIONS.md` telling an assistant (Claude Cowork) how to enter them. The
+address is read from the cover letter's header (`letter_header`: street and
+postcode only when the advert gave them), else the town from the location; a
+row with no town says so and is never guessed. The assistant records each
+saved row in `orp_status`, which a new export of the month keeps
+(`previous_status`), so nothing is entered twice. The tool itself never
+touches Job-Room for this.
 
 ### `app.py` / `static/app.js` / `templates/index.html`
 Flask dashboard. Columns: Pending Eval (`new`), To Do, Approved, Applied,

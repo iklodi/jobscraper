@@ -195,6 +195,30 @@ def country_of(*places, default=None):
     return default
 
 
+# ISO 3166 codes, for the board's flags.
+ISO_CODES = {
+    'switzerland': 'CH', 'germany': 'DE', 'austria': 'AT', 'liechtenstein': 'LI', 'france': 'FR',
+    'belgium': 'BE', 'luxembourg': 'LU', 'netherlands': 'NL', 'italy': 'IT', 'spain': 'ES',
+    'portugal': 'PT', 'united kingdom': 'GB', 'ireland': 'IE', 'united states': 'US', 'canada': 'CA',
+    'poland': 'PL', 'sweden': 'SE', 'denmark': 'DK', 'norway': 'NO', 'finland': 'FI',
+    'united arab emirates': 'AE', 'saudi arabia': 'SA', 'qatar': 'QA', 'bahrain': 'BH', 'kuwait': 'KW',
+    'oman': 'OM', 'australia': 'AU', 'new zealand': 'NZ', 'japan': 'JP', 'south korea': 'KR',
+    'china': 'CN', 'hong kong': 'HK', 'singapore': 'SG', 'india': 'IN', 'mexico': 'MX', 'brazil': 'BR',
+    'argentina': 'AR', 'chile': 'CL', 'colombia': 'CO', 'peru': 'PE',
+}
+
+
+def foreign_flag(country=None, location=None):
+    """(flag emoji, country name) for a job outside HOME_COUNTRY: the
+    scorer's country, else one named in the location. None at home, for a
+    remote job naming no country, or a country not in the table."""
+    key = _key(country) or country_of(location)
+    code = ISO_CODES.get(key or '')
+    if not code or key == home_country():
+        return None
+    return ''.join(chr(0x1F1E6 + ord(c) - ord('A')) for c in code), key.title()
+
+
 def info(country):
     return COUNTRIES.get(country or '', {})
 

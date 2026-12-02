@@ -247,3 +247,25 @@ def test_shortening_starts_with_the_summary_and_the_skills():
     norms = cv_norms.for_job('Zurich, Switzerland', home='switzerland')
     block = cv_norms.prompt_block(norms, page_limit=2)
     assert block.index('summary') < block.index('skills') < block.index('bullet points') < block.index('cv_removals')
+
+
+def test_a_remote_jobs_cv_never_takes_the_headquarters_norms(monkeypatch):
+    import generator
+    monkeypatch.setenv('HOME_COUNTRY', 'Switzerland')
+    texts = {'company_hq': 'San Francisco, United States', 'headquarters_country': 'United States'}
+    assert generator.job_cv_norms(texts, None, 'Fully remote', 'remote', 'German')['region'] == 'dach'
+    assert generator.job_cv_norms(texts, None, 'Remote, United Kingdom', None, 'English')['region'] == 'uk_ireland'
+    assert generator.job_cv_norms(texts, None, 'Zurich, Switzerland', 'hybrid', 'English')['region'] == 'dach'   # place first
+    assert generator.job_cv_norms(texts, None, '', 'onsite', 'English')['region'] == 'north_america'
+
+
+def test_the_norms_the_instructions_ask_for_win(monkeypatch):
+    import generator
+    monkeypatch.setenv('HOME_COUNTRY', 'Switzerland')
+    texts = {'company_hq': 'San Francisco, United States', 'norms_country': 'Europe'}
+    norms = generator.job_cv_norms(texts, 'united states', 'New York', 'onsite', 'English')
+    assert norms['region'] == 'dach' and 'as the instructions asked' in norms['reasons']
+    texts['norms_country'] = 'France'
+    assert generator.job_cv_norms(texts, None, 'New York', None, 'English')['country'] == 'france'
+    monkeypatch.setenv('HOME_COUNTRY', 'United States')
+    assert generator.asked_norms_country('Europe') is None               # home not European

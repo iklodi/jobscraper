@@ -387,6 +387,13 @@ will search for.
   recruiter, and 📢 for LinkedIn's promoted (paid) listings, which the evaluator
   marks down. Opening a job shows its documents and the full screenshot trail of
   the last application attempt.
+- **🗂 ORP export** (for job seekers registered with a Swiss unemployment
+  office) writes the applications sent in a month to `CVS_DIR/orp/<month>.csv`,
+  in the fields of Job-Room's proof-of-search form, with an `INSTRUCTIONS.md`
+  an assistant such as Claude Cowork can follow to enter them. Give the
+  assistant that folder; it marks each row it saved, and exporting the month
+  again keeps those marks. Results (pending, declined) are as the board shows
+  them on the day of the export.
 
 ## Scheduling
 

@@ -645,20 +645,50 @@ def get_locale():
     return jsonify({'main_languages': main})
 
 
-@app.route('/api/orp/export', methods=['POST'])
-def orp_export_month():
-    """Write the month's applications for the unemployment office
-    (orp_export.py): a CSV and its instructions under CVS_DIR/orp."""
+def _exports():
+    """exports.py and the ORP format it uses, reloaded: both are workers."""
     import importlib
     import orp_export
+    import exports
     importlib.reload(orp_export)
-    month = str((request.get_json(silent=True) or {}).get('month') or '').strip()
+    return importlib.reload(exports)
+
+
+@app.route('/api/export/options', methods=['GET'])
+def export_options():
+    """What the export dialog offers: the fields of the full format (a
+    custom export picks among them) and the years with applications."""
+    exports = _exports()
+    return jsonify({'fields': exports.fields(), 'long_fields': list(exports.LAST),
+                    'default_fields': list(exports.DEFAULT_CUSTOM), 'years': exports.years()})
+
+
+@app.route('/api/export', methods=['POST'])
+def export_applications():
+    """Write jobs as a CSV (exports.py) - the applications sent in a period
+    (`period`), or the jobs the page names (`jobs`: a column, or what the
+    board's filters show): the
+    ORP format under CVS_DIR/orp, the full and custom ones under
+    CVS_DIR/exports."""
+    exports = _exports()
+    data = request.get_json(silent=True) or {}
     try:
-        return jsonify({'success': True, **orp_export.export(month)})
-    except ValueError:
-        return jsonify({'success': False, 'error': 'Give the month as YYYY-MM.'}), 400
+        summary = exports.export(str(data.get('format') or ''), data.get('jobs') or data.get('period'),
+                                 data.get('fields'))
+    except (ValueError, TypeError) as e:
+        return jsonify({'success': False, 'error': f'Check the format, the jobs to export and the fields ({e}).'}), 400
     except Exception as e:
         return jsonify({'success': False, 'error': str(e)}), 500
+    folder = 'orp' if summary['format'] == 'orp' else 'exports'
+    summary['download'] = f"/api/export/download/{folder}/{os.path.basename(summary['path'])}"
+    return jsonify({'success': True, **summary})
+
+
+@app.route('/api/export/download/<folder>/<name>', methods=['GET'])
+def export_download(folder, name):
+    if folder not in ('orp', 'exports') or not name.endswith('.csv'):
+        return jsonify({'error': 'Not an export.'}), 404
+    return send_from_directory(os.path.abspath(os.path.join(CVS_DIR, folder)), name, as_attachment=True)
 
 
 @app.route('/api/mode', methods=['GET'])

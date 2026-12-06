@@ -434,6 +434,10 @@ window.loadMore = function(status) {
     renderBoard();
 };
 
+// The jobs each column shows once the filters are applied (track, the
+// column's own, the search), as renderBoard last drew them.
+let shownJobs = {};
+
 function renderBoard() {
     const columns = {
         'new': document.querySelector('#col-new .kanban-cards'),
@@ -553,6 +557,7 @@ function renderBoard() {
         }
     });
 
+    shownJobs = groupedJobs;                 // what the filters let through, for the export
     setupDragAndDrop();
     renderSearchSummary(groupedJobs);
     renderColumnNav();
@@ -1153,8 +1158,10 @@ window.submitRegen = async function(jobId) {
             if (mode === 'regenerate') allJobs[idx].writing_assets = true;
             else allJobs[idx].status = 'evaluating';
             renderBoard();
-            openJobDetails(jobId);
         }
+        // A job the board does not hold (opened by link or found by the
+        // search) shows its progress too: the server already has it marked.
+        openJobDetails(jobId);
     } catch (e) {
         alert("Failed to start task: " + e);
     }
@@ -1174,40 +1181,185 @@ window.manualRefresh = async function(btn) {
     }, 500);
 }
 
-// ORP export: a month's applications, written for the unemployment office.
-window.openOrpExport = function() {
-    const input = document.getElementById('orp-month');
-    if (!input.value) {                       // last month by default
-        const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - 1);
-        input.value = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
+// Export: the applications sent in a period, as a CSV (exports.py).
+let exportOptions = null;
+const EXPORT_NOTES = {
+    orp: 'For the unemployment office: the fields of Job-Room\'s proof-of-search form, with instructions for an assistant to enter them. Exporting the same selection again keeps what was marked as entered.',
+    full: 'Every field of each job, with the date applied, the employer\'s address, contact and workload.',
+    custom: 'The fields you tick, in the order shown.',
+};
+const exportChoice = (name) => (document.querySelector('input[name="' + name + '"]:checked') || {}).value;
+const exportLocalDate = (d) => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+
+function exportStoredFields() {
+    try { return JSON.parse(localStorage.getItem('exportFields') || 'null'); } catch (e) { return null; }
+}
+
+function exportTickedFields() {
+    return Array.from(document.querySelectorAll('#export-fields input:checked')).map(i => i.value);
+}
+
+window.exportPickFields = function(which) {
+    const wanted = which === 'default' ? new Set(exportOptions.default_fields) : null;
+    document.querySelectorAll('#export-fields input').forEach(i => {
+        i.checked = which === 'all' ? true : which === 'none' ? false : wanted.has(i.value);
+    });
+};
+
+// The board's column a job is in (renderBoard's grouping).
+function exportColumnOf(job) {
+    const status = job.status;
+    if (['generated', 'synced', 'backlog'].includes(status)) return 'to_apply';
+    if (status === 'scored') return 'rejected';
+    if (['ready_to_submit', 'easy_apply', 'applying'].includes(status)) return 'approved';
+    return document.querySelector('.kanban-column[data-status="' + status + '"]') ? status : 'new';
+}
+
+// The jobs "On the board" exports: those of the ticked columns, all of them
+// or only those the current filters show.
+function exportBoardJobs() {
+    const boxes = Array.from(document.querySelectorAll('#export-columns input'));
+    const ticked = boxes.filter(i => i.checked).map(i => i.value);
+    const columns = new Set(ticked);
+    const filtered = document.getElementById('export-filtered').checked;
+    const jobs = filtered ? Object.entries(shownJobs).flatMap(([status, list]) => columns.has(status) ? list : [])
+        : allJobs.filter(job => columns.has(exportColumnOf(job)));
+    const name = ticked.length === boxes.length ? 'all' : ticked.join('+');
+    const names = boxes.filter(i => i.checked).map(i => i.parentElement.textContent.trim());
+    document.getElementById('export-columns-summary').textContent =
+        !ticked.length ? 'No column' : ticked.length === boxes.length ? 'All columns' : names.join(', ');
+    return { ids: jobs.map(j => j.job_id), columns: ticked.length, label: name + (filtered ? '-filtered' : '') };
+}
+
+// Until the columns are picked by hand they follow the format: the ORP
+// format wants every application of the period, and those since answered
+// sit in Interviewing and Declined.
+let exportColumnsPicked = false;
+const EXPORT_COLUMNS = { orp: ['applied', 'interviewing', 'declined'] };
+
+window.exportColumnsTouched = function() {
+    exportColumnsPicked = true;
+    exportChanged();
+};
+
+window.exportPickColumns = function(on) {
+    document.querySelectorAll('#export-columns input').forEach(i => { i.checked = on; });
+    exportColumnsTouched();
+};
+
+window.exportChanged = function() {
+    const format = exportChoice('export-format'), period = exportChoice('export-period');
+    document.getElementById('export-format-note').textContent = EXPORT_NOTES[format] || '';
+    document.getElementById('export-fields-box').hidden = format !== 'custom';
+    if (!exportColumnsPicked) {
+        const wanted = new Set(EXPORT_COLUMNS[format] || ['applied']);
+        document.querySelectorAll('#export-columns input').forEach(i => { i.checked = wanted.has(i.value); });
     }
-    document.getElementById('orp-status').style.display = 'none';
-    document.getElementById('orp-modal').classList.add('active');
+    document.getElementById('export-period-pick').hidden = period === 'any';
+    const count = exportBoardJobs().ids.length;
+    document.getElementById('export-scope-note').textContent =
+        count + ' job' + (count === 1 ? '' : 's') + ' in the chosen columns' +
+        (period === 'any' ? '.' : ', of which those applied to in the period are exported.') +
+        (format === 'orp' && period === 'any' ? ' The ORP format leaves out jobs never applied to.' : '');
+    ['month', 'year', 'dates'].forEach(p => {
+        document.getElementById('export-pick-' + p).hidden = p !== period;
+    });
 };
 
-window.closeOrpExport = function() {
-    document.getElementById('orp-modal').classList.remove('active');
+window.openExport = async function() {
+    const status = document.getElementById('export-status');
+    status.hidden = true;
+    document.getElementById('export-modal').classList.add('active');
+    if (!exportOptions) {
+        try {
+            exportOptions = await (await fetch('/api/export/options')).json();
+        } catch (e) {
+            status.textContent = 'The export options could not be loaded.';
+            status.hidden = false;
+            return;
+        }
+        const last = new Date(); last.setDate(1); last.setMonth(last.getMonth() - 1);   // last month
+        const years = exportOptions.years.includes(last.getFullYear())
+            ? exportOptions.years : [last.getFullYear()].concat(exportOptions.years);
+        const yearOptions = years.map(y => '<option value="' + y + '">' + y + '</option>').join('');
+        const monthName = new Intl.DateTimeFormat(undefined, { month: 'long' });
+        document.getElementById('export-month').innerHTML = Array.from({ length: 12 }, (_, m) =>
+            '<option value="' + String(m + 1).padStart(2, '0') + '">' + monthName.format(new Date(2000, m, 1)) + '</option>').join('');
+        document.getElementById('export-month-year').innerHTML = yearOptions;
+        document.getElementById('export-year').innerHTML = yearOptions;
+        document.getElementById('export-month').value = String(last.getMonth() + 1).padStart(2, '0');
+        document.getElementById('export-month-year').value = last.getFullYear();
+        document.getElementById('export-year').value = new Date().getFullYear();
+        document.getElementById('export-start').value = exportLocalDate(last);
+        document.getElementById('export-end').value = exportLocalDate(new Date(last.getFullYear(), last.getMonth() + 1, 0));
+        document.getElementById('export-columns').innerHTML =
+            Array.from(document.querySelectorAll('.kanban-column[data-status]')).map(col => {
+                const h2 = col.querySelector('h2');
+                const name = (h2.getAttribute('data-title') || h2.innerText).replace(/\s*\(.*\)$/, '');
+                return '<label><input type="checkbox" value="' + col.dataset.status + '"' +
+                    (col.dataset.status === 'applied' ? ' checked' : '') + ' onchange="exportColumnsTouched()"> ' + name + '</label>';
+            }).join('');
+        const ticked = new Set(exportStoredFields() || exportOptions.default_fields);
+        const long = new Set(exportOptions.long_fields);
+        document.getElementById('export-fields').innerHTML = exportOptions.fields.map(f =>
+            '<label class="' + (long.has(f) ? 'long' : '') + '"' + (long.has(f) ? ' title="A long text"' : '') + '>' +
+            '<input type="checkbox" value="' + f + '"' + (ticked.has(f) ? ' checked' : '') + '> ' + f + '</label>').join('');
+    }
+    exportChanged();
 };
 
-window.submitOrpExport = async function() {
-    const status = document.getElementById('orp-status');
-    const button = document.getElementById('orp-submit');
-    const show = (text) => { status.textContent = text; status.style.display = 'block'; };
+// The columns menu closes on a click anywhere else.
+document.addEventListener('click', (event) => {
+    const menu = document.getElementById('export-columns-menu');
+    if (menu && menu.open && !menu.contains(event.target)) menu.open = false;
+});
+
+window.closeExport = function() {
+    document.getElementById('export-modal').classList.remove('active');
+};
+
+window.submitExport = async function() {
+    const status = document.getElementById('export-status');
+    const button = document.getElementById('export-submit');
+    const show = (html) => { status.innerHTML = html; status.hidden = false; };
+    const escapeHtml = t => String(t ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+    const format = exportChoice('export-format'), type = exportChoice('export-period');
+    const period = { type };
+    if (type === 'month') period.month = document.getElementById('export-month-year').value + '-' + document.getElementById('export-month').value;
+    if (type === 'year') period.year = document.getElementById('export-year').value;
+    if (type === 'dates') {
+        period.start = document.getElementById('export-start').value;
+        period.end = document.getElementById('export-end').value;
+        if (!period.start || !period.end) { show('Pick the first and the last day.'); return; }
+        if (period.end < period.start) { show('The last day is before the first.'); return; }
+    }
+    const body = { format, jobs: { type: 'jobs', ...exportBoardJobs() } };
+    if (!body.jobs.columns) { show('Pick at least one column.'); return; }
+    delete body.jobs.columns;
+    if (!body.jobs.ids.length) { show('No job matches: nothing to export.'); return; }
+    if (type !== 'any') body.jobs.period = period;
+    if (format === 'custom') {
+        body.fields = exportTickedFields();
+        if (!body.fields.length) { show('Tick at least one field.'); return; }
+        try { localStorage.setItem('exportFields', JSON.stringify(body.fields)); } catch (e) { /* not kept */ }
+    }
     button.disabled = true;
     try {
-        const response = await fetch('/api/orp/export', {
-            method: 'POST', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ month: document.getElementById('orp-month').value }),
+        const response = await fetch('/api/export', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
         });
         const data = await response.json();
         if (!data.success) {
-            show(data.error || 'The export failed.');
+            show(escapeHtml(data.error || 'The export failed.'));
         } else {
-            let text = data.rows + ' application' + (data.rows === 1 ? '' : 's') + ' written to ' + data.path + '.';
-            if (data.already_entered) text += ' ' + data.already_entered + ' already marked as entered.';
-            if (data.without_town) text += ' ' + data.without_town + ' without a town (the assistant looks it up).';
-            text += ' Instructions: ' + data.instructions;
-            show(text);
+            let html = data.rows + ' application' + (data.rows === 1 ? '' : 's') + ' written to <code>' +
+                escapeHtml(data.path) + '</code>. <a href="' + data.download + '">Download</a>';
+            if (!data.rows && type !== 'any') html += '<br>None of the chosen jobs was applied to in the period.';
+            if (data.never_applied) html += '<br>' + data.never_applied + ' left out: never applied to.';
+            if (data.already_entered) html += '<br>' + data.already_entered + ' already marked as entered.';
+            if (data.without_town) html += '<br>' + data.without_town + ' without a town (the assistant looks it up).';
+            if (data.instructions) html += '<br>Instructions: <code>' + escapeHtml(data.instructions) + '</code>';
+            show(html);
         }
     } catch (e) {
         show('Network error during the export.');
@@ -2066,6 +2218,10 @@ async function submitAddJobs(urls, instructions) {
 
 function bulkAddSummary(result) {
     const esc = t => String(t ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/'/g, '&#39;');
+    // A real address, so the job opens in a new tab too; a plain click opens
+    // it over this window, which is still there with the list when it closes.
+    const link = id => `<a href="#job=${encodeURIComponent(id)}" onclick="if (event.metaKey || event.ctrlKey || `
+        + `event.shiftKey) return true; openJobDetails('${esc(id)}'); return false;">`;
     const line = j => {
         const name = j.title && !j.title.startsWith('(to fetch)')
             ? `${esc(j.title)} at ${esc(j.company || 'Unknown')}` : esc(j.company || j.job_id);
@@ -2073,10 +2229,10 @@ function bulkAddSummary(result) {
         if (j.status === 'new') where = 'not read or scored yet - the nightly run tries again';
         else if (j.status === 'rejected') where = 'Discarded (already on the board under another link)';
         else where = (j.score != null ? `${fmtScore(j.score)}/10, ` : '') + esc(STATUS_NAMES[j.status] || j.status);
-        return `<li><a href="#" onclick="closeAddJob(); openJobDetails('${esc(j.job_id)}'); return false;">${name}</a> - ${where}</li>`;
+        return `<li>${link(j.job_id)}${name}</a> - ${where}</li>`;
     };
     const known = (result.known || []).map(k =>
-        `<li><a href="#" onclick="closeAddJob(); openJobDetails('${esc(k.job_id)}'); return false;">#${esc(k.job_id)}</a>`
+        `<li>${link(k.job_id)}#${esc(k.job_id)}</a>`
         + ` - already on the board (${esc(STATUS_NAMES[k.status] || k.status)}), not read again</li>`);
     const toDo = result.jobs.filter(j => j.status === 'to_apply').length;
     return `<strong style="color:#4ade80;">Done.</strong> ${result.queued} new link(s) read and scored; `

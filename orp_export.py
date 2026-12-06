@@ -1,11 +1,12 @@
-"""A month's applications, as the unemployment office (ORP/RAV) asks for them.
+"""A period's applications, as the unemployment office (ORP/RAV) asks for them.
 
-`export(month)` writes `CVS_DIR/orp/<YYYY-MM>.csv`, one row per job that
-moved to Applied that month, laid out as the proof-of-search form in Job-Room
+The ORP format of the dashboard's export (`exports.py`). `export(month)`
+writes `CVS_DIR/orp/<YYYY-MM>.csv` (`export_range` any other period), one row
+per job that moved to Applied in it, laid out as the proof-of-search form in Job-Room
 asks ("Preuves de recherches personnelles d'emploi"), and `INSTRUCTIONS.md`
 beside it: how an assistant (Claude Cowork) enters the rows in the form. The
 assistant writes its progress into the `orp_status` column, and a new export
-of the same month keeps it, so nothing is entered twice.
+of the same period keeps it, so nothing is entered twice.
 
 The employer's address is read from the cover letter's header when it has
 one (street and postcode only appear when the advert gave them), else the
@@ -198,10 +199,10 @@ def contact_details(description):
 
 # --- the rows ---------------------------------------------------------------
 
-def applications(month, db_file=DB_FILE):
-    """The jobs first moved to Applied in the month, oldest first, with the
-    date of that move and whether the job ever reached Interviewing."""
-    start, end = month_bounds(month)
+def applications(start, end, db_file=DB_FILE):
+    """The jobs first moved to Applied from `start` to before `end` (ISO
+    dates), oldest first, with the date of that move and whether the job
+    ever reached Interviewing."""
     conn = sqlite3.connect(db_file, timeout=30)
     conn.row_factory = sqlite3.Row
     rows = conn.execute('''
@@ -215,6 +216,30 @@ def applications(month, db_file=DB_FILE):
         ORDER BY h.applied_at''', (start, end)).fetchall()
     conn.close()
     return [dict(r) for r in rows]
+
+
+def jobs_by_ids(job_ids, db_file=DB_FILE):
+    """The given jobs, whatever their status, in the shape `applications`
+    returns: applied ones first by the date they were applied to (None for
+    a job never applied to), then by the date added."""
+    ids = [str(i) for i in dict.fromkeys(job_ids or ())]
+    conn = sqlite3.connect(db_file, timeout=30)
+    conn.row_factory = sqlite3.Row
+    rows = []
+    for at in range(0, len(ids), 500):
+        chunk = ids[at:at + 500]
+        rows += conn.execute(f'''
+            SELECT j.*, h.applied_at,
+                   EXISTS (SELECT 1 FROM job_history i WHERE i.job_id = j.job_id
+                           AND i.new_status = 'interviewing') AS interviewed
+            FROM jobs j
+            LEFT JOIN (SELECT job_id, MIN(created_at) AS applied_at FROM job_history
+                       WHERE new_status = 'applied' GROUP BY job_id) h ON h.job_id = j.job_id
+            WHERE j.job_id IN ({', '.join('?' * len(chunk))})''', chunk).fetchall()
+    conn.close()
+    jobs = [dict(r) for r in rows]
+    jobs.sort(key=lambda j: (j['applied_at'] is None, str(j['applied_at'] or j.get('created_at') or '')))
+    return jobs
 
 
 def rejection_reason(job):
@@ -264,7 +289,7 @@ def row_for(job):
 
 
 def previous_status(path):
-    """orp_status per job_id from an earlier export of the same month."""
+    """orp_status per job_id from an earlier export of the same period."""
     if not os.path.exists(path):
         return {}
     with open(path, encoding='utf-8-sig', newline='') as f:
@@ -272,12 +297,24 @@ def previous_status(path):
 
 
 def export(month, db_file=DB_FILE):
-    """Write the month's CSV and the instructions; returns a summary."""
-    month_bounds(month)                       # validates the month
+    """Write a month's CSV and the instructions; returns a summary."""
+    start, end = month_bounds(month)
+    return export_range(start, end, month, db_file)
+
+
+def export_range(start, end, label, db_file=DB_FILE):
+    """The applications from `start` to before `end`, as `<label>.csv`."""
+    return export_jobs(applications(start, end, db_file), label)
+
+
+def export_jobs(jobs, label):
+    """The given jobs as `<label>.csv`. A proof needs the date applied: a
+    job never applied to is left out and counted (`never_applied`)."""
     os.makedirs(out_dir(), exist_ok=True)
-    path = os.path.join(out_dir(), f'{month}.csv')
+    path = os.path.join(out_dir(), f'{label}.csv')
     done = previous_status(path)
-    rows = [row_for(job) for job in applications(month, db_file)]
+    sent = [job for job in jobs if job.get('applied_at')]
+    rows = [row_for(job) for job in sent]
     for row in rows:
         row['orp_status'] = done.get(row['job_id'], '')
     with open(path, 'w', encoding='utf-8-sig', newline='') as f:
@@ -289,13 +326,14 @@ def export(month, db_file=DB_FILE):
         f.write(INSTRUCTIONS)
     return {'path': os.path.abspath(path), 'instructions': os.path.abspath(instructions),
             'rows': len(rows), 'already_entered': sum(1 for r in rows if r['orp_status']),
-            'without_town': sum(1 for r in rows if not r['town'])}
+            'without_town': sum(1 for r in rows if not r['town']),
+            'never_applied': len(jobs) - len(sent)}
 
 
 INSTRUCTIONS = """# Entering job applications as ORP proofs
 
-Each `YYYY-MM.csv` in this folder lists the job applications sent that month,
-one row per application. Enter every row whose `orp_status` is empty into the
+Each CSV in this folder lists the job applications sent in the period it is
+named after (`YYYY-MM.csv` is a month), one row per application. Enter every row whose `orp_status` is empty into the
 ORP proof-of-search form, **"Preuves de recherches personnelles d'emploi"**, in
 Job-Room (job-room.ch). The user signs in themselves; never type a password.
 

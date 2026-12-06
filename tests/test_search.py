@@ -89,6 +89,12 @@ def test_archived_jobs_only_when_asked(board):
     assert ids('product owner', archived=1) == ['4']
 
 
+def test_a_job_id_finds_the_job_even_when_archived(board):
+    assert '4' in ids('4')                              # with whatever mentions a 4
+    assert '4' in ids('#4')
+    assert ids('4', columns='applied') == []            # the other filters still apply
+
+
 def test_filters_alone_or_with_text(board):
     assert ids('', columns='applied') == ['2']
     assert ids('', columns='rejected') == ['3'], 'scored jobs are in Discarded'

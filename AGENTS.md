@@ -509,20 +509,35 @@ stored per job in `job_chat_messages` - a question with its answer, never a
 question no model answered - shown when the job is opened
 (`GET /api/jobs/<id>/chat`) and kept until Clear (`DELETE`).
 
-### `orp_export.py` — a month's applications for the unemployment office
-The dashboard's ORP export (`/api/orp/export`, or `python orp_export.py
-YYYY-MM`) writes `CVS_DIR/orp/<month>.csv`: one row per job first moved to
-Applied that month, in the fields of Job-Room's proof-of-search form (date,
-"Par voie électronique", employer and address, contact, position, link,
-workload, interview, result from the board's status today, and the
-employer's reason when it declined), and
-`INSTRUCTIONS.md` telling an assistant (Claude Cowork) how to enter them. The
-address is read from the cover letter's header (`letter_header`: street and
-postcode only when the advert gave them), else the town from the location; a
-row with no town says so and is never guessed. The assistant records each
-saved row in `orp_status`, which a new export of the month keeps
-(`previous_status`), so nothing is entered twice. The tool itself never
-touches Job-Room for this.
+### `exports.py` / `orp_export.py` — exporting applications
+The dashboard's Export (`/api/export`, or `python exports.py <format>
+<YYYY-MM|YYYY> [fields]`) writes the applications of a period as a CSV: a
+month, a year, or two dates, both included (`period`). An application counts
+on the day its job first moved to Applied (`orp_export.applications`).
+The dialog sends the jobs themselves (`selection`, `{'type': 'jobs', 'ids',
+'label', 'period'}`): the board's chosen columns (Applied by default; the
+ORP format starts with Applied, Interviewing and Declined, where a period's
+applications sit), all of them or only what the current filters show
+(`shownJobs` in `app.js`, as `renderBoard` last drew it), and - unless "Any
+time" is picked - only those applied to in the period. Without a period the
+jobs may never have been applied to: their `applied_date` is empty, and the
+ORP format leaves them out and says how many. An ORP file is named after
+its period alone, so the month's entered-marks survive a change of columns.
+Formats: `full` is every column of the job plus what is worked out (date
+applied, the employer's address, the advert's contact, workload, result,
+decline reason; `fields` gives the order, long texts last); `custom` is the
+fields picked from that list, in that order; both go to `CVS_DIR/exports`.
+`orp` is the unemployment office's (`orp_export.py`), written to
+`CVS_DIR/orp/<period>.csv`: the fields of Job-Room's proof-of-search form
+(date, "Par voie électronique", employer and address, contact, position,
+link, workload, interview, result from the board's status today, and the
+employer's reason when it declined), with `INSTRUCTIONS.md` telling an
+assistant (Claude Cowork) how to enter them. The address is read from the
+cover letter's header (`letter_header`: street and postcode only when the
+advert gave them), else the town from the location; a row with no town says
+so and is never guessed. The assistant records each saved row in
+`orp_status`, which a new export of the period keeps (`previous_status`), so
+nothing is entered twice. The tool itself never touches Job-Room for this.
 
 ### `app.py` / `static/app.js` / `templates/index.html`
 Flask dashboard. Columns: Pending Eval (`new`), To Do, Approved, Applied,

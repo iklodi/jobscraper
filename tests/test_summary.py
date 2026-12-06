@@ -71,6 +71,8 @@ def test_new_jobs_are_counted_from_the_database(board):
     assert text.splitlines()[2].startswith('3 new jobs, 3 scored, 1 new on To Do, 1 worth a look')
 
 
-def test_scores_below_the_near_miss_point_share_one_line(board):
-    rows = notifier._score_rows({9: 1, 8: 7, 7: 15, 6: 31, 3: 41, 1: 9}, 8, 7.5)
-    assert [(label, n) for label, n, _ in rows] == [('9–9.99', 1), ('8–8.99', 7), ('7–7.99', 15), ('1–6.99', 81)]
+def test_the_score_chart_is_cut_at_the_configured_marks(board):
+    rows = notifier._score_rows([9.2, 8.5, 8.49, 8.0, 7.99, 3, 1], 8.5, 8)
+    assert rows == [('8.5–10', 2, notifier.PASS_COLOUR), ('8–8.49', 2, notifier.NEAR_COLOUR),
+                    ('1–7.99', 3, notifier.LOW_COLOUR)]
+    assert [label for label, _, _ in notifier._score_rows([9], 8, 8)] == ['8–10', '1–7.99']

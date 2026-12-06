@@ -142,3 +142,108 @@ def test_a_bad_month_is_refused(board):
 def test_no_reason_given_is_left_empty():
     assert orp_export.rejection_reason({'application_notes': 'No reason given'}) == ''
     assert orp_export.rejection_reason({'application_notes': None}) == ''
+
+
+# --- the general export (exports.py) ----------------------------------------
+
+import exports
+
+
+def test_periods():
+    assert exports.period({'type': 'month', 'month': '2026-12'}) == ('2026-12-01', '2027-01-01', '2026-12')
+    assert exports.period({'type': 'year', 'year': '2026'}) == ('2026-01-01', '2027-01-01', '2026')
+    assert exports.period({'type': 'dates', 'start': '2026-11-02', 'end': '2026-11-30'}) == \
+        ('2026-11-02', '2026-12-01', '2026-11-02_2026-11-30')
+    for bad in ({'type': 'dates', 'start': '2026-11-30', 'end': '2026-11-02'}, {'type': 'month', 'month': ''},
+                {'type': 'year', 'year': 'x'}, {'type': 'week'}, None):
+        with pytest.raises(ValueError):
+            exports.period(bad)
+
+
+def test_full_format_has_every_field(board):
+    path, add, _ = board
+    add('a1', 'applied', '2026-11-02 10:00:00', description='Taux: 60%. Contact: jane.doe@example.org')
+    add('a2', 'applied', '2026-12-02 10:00:00')
+    summary = exports.export('full', {'type': 'month', 'month': '2026-11'}, db_file=path)
+    assert summary['path'].endswith('exports/2026-11_full.csv') and summary['rows'] == 1
+    row = rows_of(summary['path'])[0]
+    assert list(row)[:6] == ['applied_date', 'job_id', 'title', 'company', 'location', 'status']
+    assert list(row)[-1] == 'description'                      # long texts last
+    assert set(exports.job_columns(path)) <= set(row)
+    assert (row['applied_date'], row['town'], row['workload']) == ('2026-11-02', 'Sion', orp_export.PART_TIME)
+    assert row['contact_email'] == 'jane.doe@example.org'
+
+
+def test_custom_format_keeps_only_the_chosen_fields(board):
+    path, add, _ = board
+    add('a1', 'applied', '2026-03-02 10:00:00')
+    add('a2', 'applied', '2026-11-02 10:00:00')
+    summary = exports.export('custom', {'type': 'year', 'year': 2026}, ['company', 'applied_date', 'nonsense'],
+                             db_file=path)
+    rows = rows_of(summary['path'])
+    assert [list(r) for r in rows] == [['applied_date', 'company']] * 2      # the full format's order
+    assert summary['path'].endswith('2026_custom.csv')
+    with pytest.raises(ValueError):
+        exports.export('custom', {'type': 'year', 'year': 2026}, ['nonsense'], db_file=path)
+
+
+def test_orp_format_for_a_range_of_days_includes_both(board):
+    path, add, _ = board
+    add('a1', 'applied', '2026-11-02 00:00:01')
+    add('a2', 'applied', '2026-11-10 23:59:00')
+    add('a3', 'applied', '2026-11-11 00:00:01')
+    summary = exports.export('orp', {'type': 'dates', 'start': '2026-11-02', 'end': '2026-11-10'}, db_file=path)
+    assert [r['job_id'] for r in rows_of(summary['path'])] == ['a1', 'a2']
+    assert summary['path'].endswith('orp/2026-11-02_2026-11-10.csv') and 'instructions' in summary
+
+
+def test_unknown_format_is_refused(board):
+    with pytest.raises(ValueError):
+        exports.export('pdf', {'type': 'year', 'year': 2026}, db_file=board[0])
+
+
+def test_jobs_named_by_the_board_whatever_their_status(board):
+    path, add, _ = board
+    add('a1', 'applied', '2026-11-02 10:00:00')
+    add('a2', 'declined', '2026-10-02 10:00:00')
+    conn = sqlite3.connect(path)
+    conn.execute("INSERT INTO jobs (job_id, title, company, location, status) VALUES "
+                 "('t1', 'Architect', 'Example AG', 'Sion, Switzerland', 'to_apply')")
+    conn.commit()
+    spec = {'type': 'jobs', 'ids': ['t1', 'a1', 'a2', 'gone'], 'label': 'All-Filtered'}
+    summary = exports.export('full', spec, db_file=path)
+    rows = rows_of(summary['path'])
+    assert [(r['job_id'], r['applied_date']) for r in rows] == \
+        [('a2', '2026-10-02'), ('a1', '2026-11-02'), ('t1', '')]        # applied first, by date
+    assert summary['path'].endswith('exports/all-filtered_full.csv')
+    orp = exports.export('orp', spec, db_file=path)                     # a proof needs the date applied
+    assert [r['job_id'] for r in rows_of(orp['path'])] == ['a2', 'a1'] and orp['never_applied'] == 1
+    for bad in ({'type': 'jobs', 'ids': []}, {'type': 'jobs'}):
+        with pytest.raises(ValueError):
+            exports.export('full', bad, db_file=path)
+
+
+def test_a_label_cannot_leave_the_export_folder(board):
+    path, add, _ = board
+    add('a1', 'applied', '2026-11-02 10:00:00')
+    summary = exports.export('full', {'type': 'jobs', 'ids': ['a1'], 'label': '../../x'}, db_file=path)
+    assert summary['path'].endswith('exports/x_full.csv')
+
+
+def test_named_jobs_narrowed_to_a_period(board):
+    path, add, _ = board
+    add('a1', 'applied', '2026-11-02 10:00:00')
+    add('a2', 'declined', '2026-11-30 23:59:00')
+    add('a3', 'applied', '2026-12-01 08:00:00')
+    conn = sqlite3.connect(path)
+    conn.execute("INSERT INTO jobs (job_id, title, company, status) VALUES ('t1', 'Architect', 'Example AG', 'to_apply')")
+    conn.commit()
+    spec = {'type': 'jobs', 'ids': ['a1', 'a2', 'a3', 't1'], 'label': 'applied+declined',
+            'period': {'type': 'month', 'month': '2026-11'}}
+    full = exports.export('full', spec, db_file=path)
+    assert [r['job_id'] for r in rows_of(full['path'])] == ['a1', 'a2']       # never applied: not in a period
+    assert full['path'].endswith('exports/applied-declined_2026-11_full.csv')
+    orp = exports.export('orp', spec, db_file=path)
+    assert orp['path'].endswith('orp/2026-11.csv') and orp['rows'] == 2      # the month's own file
+    with pytest.raises(ValueError):
+        exports.export('full', {**spec, 'period': {'type': 'week'}}, db_file=path)

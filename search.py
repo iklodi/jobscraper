@@ -474,9 +474,13 @@ def search(query, filters, hidden_days=7, limit=2000):
     groups, notes = compile_query(query, vocab)
     hidden_before = (datetime.datetime.now() - datetime.timedelta(days=hidden_days)).isoformat(sep=' ')
     found = []
+    # A job asked for by its id is found even once Discarded no longer shows it.
+    named = (query or '').strip().lstrip('#')
+    if named in jobs and passes(jobs[named]['row'], {**filters, 'archived': True}, hidden_before):
+        found.append((named, {'fields': ['other'], 'similar': False, 'terms': []}))
     for job_id, job in jobs.items():
         row = job['row']
-        if not passes(row, filters, hidden_before):
+        if job_id == named or not passes(row, filters, hidden_before):
             continue
         hit = matches(groups, job['text']) if groups else {'fields': [], 'similar': False, 'terms': []}
         if hit is None:

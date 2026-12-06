@@ -235,20 +235,18 @@ def _job_table(jobs, info):
     return _table(['Score', 'Role', 'Place · pay', ''], rows, ['left', 'left', 'left', 'right'])
 
 
-def _score_rows(score_counts, pass_mark, near_mark):
-    """(label, jobs, colour) per line of the score chart, best first: a line
-    per point from just below the near-miss mark up, and everything lower in
-    one line ("1–6.99" with NEAR_MISS_SCORE 7.5)."""
-    floor = max(1, min(10, int(near_mark)))
-    rows = []
-    for score in range(10, floor - 1, -1):
-        n = score_counts.get(score, 0)
-        if n or rows:                       # no empty lines above the best score
-            colour = PASS_COLOUR if score >= pass_mark else NEAR_COLOUR if score + 1 > near_mark else LOW_COLOUR
-            rows.append((f'{score}–{score}.99', n, colour))
-    low = sum(n for score, n in score_counts.items() if score < floor)
-    if floor > 1:
-        rows.append((f'1–{floor - 1}.99', low, LOW_COLOUR))
+def _score_rows(scores, pass_mark, near_mark):
+    """(label, jobs, colour) per line of the score chart, best first, cut at
+    the configured marks: the pass mark and up (the jobs put on To Do), from
+    NEAR_MISS_SCORE to just under it (worth a look), and everything lower
+    ("8.5–10", "8–8.49", "1–7.99")."""
+    near_mark = min(near_mark, pass_mark)
+    rows = [(f'{pass_mark:g}–10', sum(s >= pass_mark for s in scores), PASS_COLOUR)]
+    if near_mark < pass_mark:
+        rows.append((f'{near_mark:g}–{round(pass_mark - 0.01, 2):g}',
+                     sum(near_mark <= s < pass_mark for s in scores), NEAR_COLOUR))
+    if near_mark > 1:
+        rows.append((f'1–{round(near_mark - 0.01, 2):g}', sum(s < near_mark for s in scores), LOW_COLOUR))
     return rows
 
 
@@ -326,6 +324,10 @@ def format_summary(duration, keyword_stats, eval_stats, status_counts, source_no
     near_mark = float(os.environ.get('NEAR_MISS_SCORE', 6))
     score_counts = {int(k): v for k, v in (eval_stats.get('score_counts') or {}).items()}
     evaluated = sum(score_counts.values())
+    # The scores themselves; a run that kept only the per-point counts is
+    # charted from those (each job at the bottom of its point).
+    scores = [score for _, score in eval_stats.get('scores') or []] or \
+        [float(point) for point, n in score_counts.items() for _ in range(n)]
     todo = sorted(eval_stats.get('recent_backlog') or [], key=lambda j: -j['score'])
     near = sorted(eval_stats.get('near_misses') or [], key=lambda j: -j['score'])[:10]
     sources = run_sources(run_started)
@@ -356,7 +358,7 @@ def format_summary(duration, keyword_stats, eval_stats, status_counts, source_no
     # 1. Evaluation stats: the scores as a bar chart.
     h.append(_h2('Evaluation stats', f'{evaluated} scored · pass mark {pass_mark:g}'))
     if evaluated:
-        rows = _score_rows(score_counts, pass_mark, near_mark)
+        rows = _score_rows(scores, pass_mark, near_mark)
         top = max(n for _, n, _ in rows)
         h.append(_table(['Score', 'Jobs'], [[label, _bar(n, top, colour)] for label, n, colour in rows]))
     else:
@@ -436,7 +438,7 @@ def format_summary(duration, keyword_stats, eval_stats, status_counts, source_no
     if evaluated:
         t.append(f'Scores (pass mark {pass_mark:g}):')
         t += [f'  {label:>7}: {"#" * min(40, n)} {n}'
-              for label, n, _ in _score_rows(score_counts, pass_mark, near_mark)]
+              for label, n, _ in _score_rows(scores, pass_mark, near_mark)]
         t.append('')
     for heading, jobs in ((f'New on To Do ({pass_mark:g}+)', todo), ('Worth a look', near)):
         if jobs:

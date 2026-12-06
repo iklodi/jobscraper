@@ -22,7 +22,7 @@
                 <button id="add-job-btn" class="btn-add" title="Add a job by URL"
                         onclick="openAddJob()" aria-label="Add a job by URL">+</button>
                 <button class="btn" onclick="openSettings()" title="Edit search keywords and scoring rules">⚙️ Search Settings</button>
-                <button class="btn" onclick="openOrpExport()" title="Export a month's applications for the unemployment office (ORP)">🗂 ORP export</button>
+                <button class="btn" onclick="openExport()" title="Export jobs as a file: the applications sent in a period, a column, or what the filters show">🗂 Export</button>
                 <button class="btn" onclick="pullUpdates(this)">☁️ Pull Updates</button>
                 <button class="btn" onclick="manualRefresh(this)">🔄 Refresh</button>
                 <div class="pipeline-controls">
@@ -272,21 +272,76 @@
         </div>
     </div>
 
-    <!-- ORP export Modal -->
-    <div id="orp-modal" class="modal">
-        <div class="modal-content glass-panel" style="max-width: 520px;">
-            <span class="close-btn" onclick="closeOrpExport()">&times;</span>
-            <h2 style="margin-bottom: 0.4rem;">ORP export</h2>
-            <h3 style="margin-bottom: 1.2rem;">Writes the applications sent in a month as a file, with
-                instructions for an assistant to enter them as proofs of job search. Exporting a month
-                again keeps what was already marked as entered.</h3>
-            <div style="display: flex; gap: 10px; align-items: center;">
-                <input type="month" id="orp-month" class="orp-month">
-                <button class="btn btn-primary" id="orp-submit" onclick="submitOrpExport()">Export</button>
-                <button class="btn" onclick="closeOrpExport()">Close</button>
+    <!-- Export Modal -->
+    <div id="export-modal" class="modal">
+        <div class="modal-content glass-panel" style="max-width: 640px;">
+            <span class="close-btn" onclick="closeExport()">&times;</span>
+            <h2 style="margin-bottom: 0.4rem;">Export jobs</h2>
+            <h3 style="margin-bottom: 1.2rem;">Writes the jobs of the chosen columns as a CSV file,
+                all of them or those applied to in a period.</h3>
+
+            <div class="export-row">
+                <span class="export-label">Format</span>
+                <label><input type="radio" name="export-format" value="orp" checked onchange="exportChanged()"> ORP</label>
+                <label><input type="radio" name="export-format" value="full" onchange="exportChanged()"> Full</label>
+                <label><input type="radio" name="export-format" value="custom" onchange="exportChanged()"> Custom</label>
             </div>
-            <div id="orp-status" style="display: none; margin-top: 1rem; font-size: 0.9rem;
-                 color: var(--text-secondary); line-height: 1.5; word-break: break-all;"></div>
+            <div id="export-format-note" class="export-note"></div>
+            <div id="export-fields-box" hidden>
+                <div class="export-fields-actions">
+                    <a href="#" onclick="exportPickFields('all'); return false;">All</a>
+                    <a href="#" onclick="exportPickFields('none'); return false;">None</a>
+                    <a href="#" onclick="exportPickFields('default'); return false;">Default</a>
+                </div>
+                <div id="export-fields" class="export-fields"></div>
+            </div>
+
+            <div id="export-board-row">
+                <div class="export-row">
+                    <span class="export-label">Columns</span>
+                    <details id="export-columns-menu" class="export-multi">
+                        <summary class="export-input" id="export-columns-summary">Applied</summary>
+                        <div class="export-multi-panel">
+                            <div class="export-multi-actions">
+                                <a href="#" class="export-link" onclick="exportPickColumns(true); return false;">All</a>
+                                <a href="#" class="export-link" onclick="exportPickColumns(false); return false;">None</a>
+                            </div>
+                            <div id="export-columns" class="export-columns"></div>
+                        </div>
+                    </details>
+                    <label title="The track filter, each column's text and score filters, and the search">
+                        <input type="checkbox" id="export-filtered" onchange="exportChanged()"> Only what the current filters show</label>
+                </div>
+            </div>
+            <div class="export-row" id="export-period-row">
+                <span class="export-label">Applied</span>
+                <label><input type="radio" name="export-period" value="any" onchange="exportChanged()"> Any time</label>
+                <label><input type="radio" name="export-period" value="month" checked onchange="exportChanged()"> Month</label>
+                <label><input type="radio" name="export-period" value="year" onchange="exportChanged()"> Year</label>
+                <label><input type="radio" name="export-period" value="dates" onchange="exportChanged()"> Dates</label>
+            </div>
+            <div class="export-row" id="export-period-pick">
+                <span class="export-label"></span>
+                <span id="export-pick-month">
+                    <select id="export-month" class="export-input"></select>
+                    <select id="export-month-year" class="export-input"></select>
+                </span>
+                <span id="export-pick-year" hidden>
+                    <select id="export-year" class="export-input"></select>
+                </span>
+                <span id="export-pick-dates" hidden>
+                    <input type="date" id="export-start" class="export-input" aria-label="First day">
+                    <span style="opacity: 0.6;">to</span>
+                    <input type="date" id="export-end" class="export-input" aria-label="Last day">
+                </span>
+            </div>
+            <div id="export-scope-note" class="export-note"></div>
+
+            <div style="display: flex; gap: 10px; align-items: center; margin-top: 1.2rem;">
+                <button class="btn btn-primary" id="export-submit" onclick="submitExport()">Export</button>
+                <button class="btn" onclick="closeExport()">Close</button>
+            </div>
+            <div id="export-status" class="export-status" hidden></div>
         </div>
     </div>
 

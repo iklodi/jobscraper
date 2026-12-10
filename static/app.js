@@ -442,7 +442,6 @@ function renderBoard() {
     const columns = {
         'new': document.querySelector('#col-new .kanban-cards'),
         'to_apply': document.querySelector('#col-backlog .kanban-cards'),
-        'failed': document.querySelector('#col-failed .kanban-cards'),
         'approved': document.querySelector('#col-approved .kanban-cards'),
         'applied': document.querySelector('#col-applied .kanban-cards'),
         'interviewing': document.querySelector('#col-interviewing .kanban-cards'),
@@ -457,7 +456,7 @@ function renderBoard() {
 
     // Group jobs by status
     const groupedJobs = {
-        'new': [], 'to_apply': [], 'failed': [], 'approved': [], 'applied': [], 'interviewing': [], 'declined': [], 'rejected': []
+        'new': [], 'to_apply': [], 'approved': [], 'applied': [], 'interviewing': [], 'declined': [], 'rejected': []
     };
 
     // While a search is on, the board shows its results instead (search.py):
@@ -478,7 +477,9 @@ function renderBoard() {
         // 'applying' is no longer set (the applier leaves the status alone and
         // the card is tagged instead); a run from the command line, or an older
         // one, may still set it: such a job is approved work.
-        if (status === 'ready_to_submit' || status === 'easy_apply' || status === 'applying') {
+        // A failed application is approved work too, with a red tag: there
+        // is no Failed column.
+        if (['ready_to_submit', 'easy_apply', 'applying', 'failed'].includes(status)) {
             status = 'approved';
         }
         if (groupedJobs[status]) {
@@ -674,6 +675,7 @@ function jobMetaTags(job, columnStatus) {
     if (job.applying || job.status === 'applying') metaHtml += `<span class="meta-tag meta-writing" title="The applier is filling this job's form now">⏳ Applying...</span>`;
     if (job.apply_queued && !job.applying) metaHtml += `<span class="meta-tag meta-writing" title="Waiting its turn: the applier takes it when the job before it is done">⏳ Queued for the applier</span>`;
     if (job.status === 'easy_apply') metaHtml += `<span class="meta-tag meta-easy" title="Easy Apply is never automated">✋ Easy Apply - by hand</span>`;
+    if (job.status === 'failed') metaHtml += `<span class="meta-tag meta-failed" title="The application could not be filled or sent; the job's notes say why">✗ Failed</span>`;
     if (job.status === 'ready_to_submit') metaHtml += `<span class="meta-tag meta-filled" title="The applier filled the form; it is open in Chrome, waiting for you to check and send it">📝 Form filled - send it in Chrome</span>`;
     // On the Applied board the date that matters is when it went out.
     if (columnStatus === 'applied' && (job.applied_at || job.created_at)) {
@@ -687,7 +689,7 @@ function jobMetaTags(job, columnStatus) {
 // what there is no room for on the card.
 const STATUS_NAMES = { new: 'New', to_apply: 'To Do', generated: 'To Do', approved: 'Approved',
     ready_to_submit: 'Approved (form filled)', easy_apply: 'Approved (Easy Apply)', applied: 'Applied',
-    interviewing: 'Interviewing', failed: 'Failed',
+    interviewing: 'Interviewing', failed: 'Approved (failed)',
     declined: 'Declined by the employer', rejected: 'Discarded', scored: 'Discarded (below the bar)', generating: 'Writing documents',
     evaluating: 'Scoring', applying: 'Applying' };
 
@@ -877,7 +879,7 @@ function renderJobDetails(job) {
             contextButtonsHtml = `
                 ${applyNowButton(job.job_id)}
                 ${fillNowButton(job.job_id)}
-                <button class="btn btn-primary" style="background-color: #22c55e; border-color: #22c55e;" onclick="changeJobStatus('${job.job_id}', 'approved')">Return to Approved</button>
+                <button class="btn btn-primary" style="background-color: #22c55e; border-color: #22c55e;" onclick="changeJobStatus('${job.job_id}', 'approved')">Clear the Failed mark</button>
             `;
         } else if (['rejected', 'scored'].includes(job.status)) {
             // A discarded job the candidate wants after all: straight to
@@ -1211,7 +1213,7 @@ function exportColumnOf(job) {
     const status = job.status;
     if (['generated', 'synced', 'backlog'].includes(status)) return 'to_apply';
     if (status === 'scored') return 'rejected';
-    if (['ready_to_submit', 'easy_apply', 'applying'].includes(status)) return 'approved';
+    if (['ready_to_submit', 'easy_apply', 'applying', 'failed'].includes(status)) return 'approved';
     return document.querySelector('.kanban-column[data-status="' + status + '"]') ? status : 'new';
 }
 
@@ -1433,7 +1435,6 @@ const DECLINED = { label: 'Mark as Declined', status: 'declined' };
 const BULK_ACTIONS = {
     new: [REEVALUATE, REJECT],
     to_apply: [{ label: '✓ Approve', status: 'approved' }, FILL, APPLY, REEVALUATE, REJECT],
-    failed: [{ label: 'Return to Approved', status: 'approved' }, FILL, APPLY, REJECT],
     approved: [FILL, APPLY, REGENERATE, { label: 'Mark as Applied', status: 'applied' },
                { label: 'Mark as Failed', status: 'failed' }, REJECT],
     applied: [{ label: 'Mark as Interviewing', status: 'interviewing' }, DECLINED],

@@ -72,8 +72,7 @@ SOURCE_LABELS = {'linkedin': 'LinkedIn search', 'alert': 'LinkedIn alerts', 'adz
                  'jobroom': 'Job-Room', 'feed': 'Employer feeds', 'employer_alert': 'Employer alerts',
                  'watched': 'Watched pages', 'added': 'Added by you'}
 COLUMN_LABELS = (('new', 'Pending'), ('to_apply', 'To Do'), ('approved', 'Approved'),
-                 ('applied', 'Applied'), ('interviewing', 'Interviewing'), ('declined', 'Declined'),
-                 ('failed', 'Failed'))
+                 ('applied', 'Applied'), ('interviewing', 'Interviewing'), ('declined', 'Declined'))
 CAPPED = re.compile(r"^⚠️ \*(.+?)\*: \d+ email\(s\) listed LinkedIn's maximum")
 
 FONT = "font-family:-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;"
@@ -115,10 +114,10 @@ def column_of(status):
         return 'to_apply'
     if status == 'scored':
         return 'rejected'
-    if status in ('ready_to_submit', 'easy_apply', 'applying'):
+    if status in ('ready_to_submit', 'easy_apply', 'applying', 'failed'):      # tagged in Approved
         return 'approved'
     return status if status in ('new', 'to_apply', 'approved', 'applied', 'interviewing', 'declined',
-                                 'failed', 'rejected') else 'new'
+                                 'rejected') else 'new'
 
 
 def source_of(job_id, source):

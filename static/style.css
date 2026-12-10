@@ -701,6 +701,14 @@ h1 {
     color: #99f6e4;
 }
 
+/* An application that failed: the job stays in Approved, tagged red. */
+.meta-failed {
+    background: rgba(239, 68, 68, 0.18);
+    color: #f87171;
+    border: 1px solid rgba(239, 68, 68, 0.5);
+    font-weight: 600;
+}
+
 /* A form the applier filled, open in Chrome and waiting to be sent. */
 .meta-filled {
     background: rgba(20, 184, 166, 0.18);
@@ -744,7 +752,7 @@ h1 {
 .column-filters input.column-filter { flex: 1; min-width: 4.5rem; }
 .column-filters .score-filter { width: auto; flex: 0 0 auto; cursor: pointer; }
 
-/* A column title with an action beside it (Clear on To Do and Failed). The title is
+/* A column title with an action beside it (Clear on To Do). The title is
    rewritten with its count on every refresh, so the button sits outside it. */
 .column-header {
     display: flex;

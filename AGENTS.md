@@ -541,7 +541,7 @@ nothing is entered twice. The tool itself never touches Job-Room for this.
 
 ### `app.py` / `static/app.js` / `templates/index.html`
 Flask dashboard. Columns: Pending Eval (`new`), To Do, Approved, Applied,
-Interviewing, Declined, Failed, Discarded (status `rejected`; the
+Interviewing, Declined, Discarded (status `rejected`; the
 label changed, the status did not) — every one ordered by last
 modification, newest first, unless its sort control (added to every column by
 `addSortControls` in `app.js`, remembered per column) picks date added, score
@@ -583,7 +583,7 @@ what the next run will search for.
 | `applied` | Submitted — set only when the applier pressed submit itself, or by hand. |
 | `interviewing` | Set by hand. |
 | `declined` | The employer turned the application down: by hand (with a reason) or from LinkedIn's decline email. Never hidden. |
-| `failed` | No apply button, closed listing, CAPTCHA, or unmappable fields. |
+| `failed` | No apply button, closed listing, CAPTCHA, or unmappable fields. Shown in Approved with a red "Failed" tag — there is no Failed column; Fill Now / Apply Now try again, and "Clear the Failed mark" makes it `approved`. |
 | `generating` / `evaluating` / `applying` | Transient, while a background run holds the job. The dashboard no longer sets `generating`: Approve and Regenerate write documents without changing the status (`generator.generate_for_job(final_status=None)`); `app.WRITING` lists those jobs and the API reports `writing_assets`, which the card shows as "Writing documents". |
 
 **Protected statuses.** `approved`, `ready_to_submit`, `easy_apply`,
@@ -591,7 +591,7 @@ what the next run will search for.
 (`db.PROTECTED_STATUSES`). Re-evaluating, regenerating or re-adding a job by
 link must leave it in one of those — a new score informs, it does not undo an
 application. Re-evaluating from the dashboard also never takes a job off To
-Do or out of Failed (`app.KEPT_ON_REEVALUATE`), and a scoring that fails puts
+Do, nor changes a failed one (`app.KEPT_ON_REEVALUATE`), and a scoring that fails puts
 the job back where it was; a discarded job that now passes still moves up to
 To Do. Only the nightly scoring of a new advert files by score.
 

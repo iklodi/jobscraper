@@ -121,7 +121,7 @@ PLACES = [
 ]
 
 # Board columns, as the dashboard groups statuses.
-COLUMNS = ('new', 'to_apply', 'approved', 'applied', 'interviewing', 'declined', 'failed', 'rejected')
+COLUMNS = ('new', 'to_apply', 'approved', 'applied', 'interviewing', 'declined', 'rejected')
 SOURCES = ('linkedin', 'alert', 'adzuna', 'jobroom', 'feed', 'employer_alert', 'watched', 'added')
 
 def _umlauts(term):

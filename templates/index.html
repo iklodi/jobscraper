@@ -106,7 +106,6 @@
                 <label><input type="checkbox" name="sf-column" value="applied"> Applied</label>
                 <label><input type="checkbox" name="sf-column" value="interviewing"> Interviewing</label>
                 <label><input type="checkbox" name="sf-column" value="declined"> Declined</label>
-                <label><input type="checkbox" name="sf-column" value="failed"> Failed</label>
                 <label><input type="checkbox" name="sf-column" value="rejected"> Discarded</label>
             </fieldset>
             <fieldset><legend>Source</legend>
@@ -177,15 +176,6 @@
                         <option value="9.5">9.5+</option>
                     </select>
                 </div>
-                <div class="kanban-cards"></div>
-            </div>
-            <div class="kanban-column" id="col-failed" data-status="failed">
-                <div class="column-header">
-                    <h2>Failed</h2>
-                    <button class="btn-clear-filters" hidden onclick="clearColumnFilters(this)"
-                            title="Clear this column's text filter">Clear filters</button>
-                </div>
-                <input type="text" class="column-filter" placeholder="Filter..." onkeyup="filterColumn(this)">
                 <div class="kanban-cards"></div>
             </div>
             <div class="kanban-column" id="col-approved" data-status="approved">

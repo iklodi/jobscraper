@@ -414,7 +414,7 @@ def get_job(job_id):
     j_dict['server_time'] = time.time()
     return jsonify(j_dict)
 
-def bg_generate(job_id, instructions, cv_language=None, cl_language=None):
+def bg_generate(job_id, instructions, cv_language=None, cl_language=None, documents=None):
     """Write a job's documents, leaving its status alone (final_status=None):
     approving and regenerating must not move the card."""
     import asyncio
@@ -438,7 +438,8 @@ def bg_generate(job_id, instructions, cv_language=None, cl_language=None):
         try:
             asyncio.run(generator.generate_for_job(job_id, instructions, final_status=None,
                                                    cv_language=cv_language, cl_language=cl_language,
-                                                   on_progress=progress))
+                                                   on_progress=progress,
+                                                   **({'documents': documents} if documents else {})))
         except generator.Stopped:
             print(f"Writing stopped for {job_id}.")
             record_request(job_id, 'writing_stopped')
@@ -490,11 +491,23 @@ def regenerate_job(job_id):
     data = request.json or {}
     instructions = data.get('instructions')
     cv_language, cl_language = language_choice(data.get('cv_language')), language_choice(data.get('cl_language'))
+    # Which to write: both unless the request names one ('cv', 'cover_letter').
+    asked = data.get('documents')
+    documents = None
+    if asked is not None:
+        documents = [d for d in ('cv', 'cover_letter') if isinstance(asked, list) and d in asked]
+        if not documents:
+            return jsonify({'success': False, 'error': 'Choose the CV, the cover letter or both.'}), 400
+        if len(documents) == 2:
+            documents = None
+    only = {'cv': 'the CV only', 'cover_letter': 'the cover letter only'}.get((documents or [None])[0])
     record_request(job_id, 'regenerate_requested', instructions,
-                   **{'CV language': cv_language, 'Cover letter language': cl_language})
+                   **{'Documents': only, 'CV language': cv_language, 'Cover letter language': cl_language})
     mark_writing([job_id])
-    t = threading.Thread(target=bg_generate, args=(job_id, instructions),
-                         kwargs={'cv_language': cv_language, 'cl_language': cl_language})
+    kwargs = {'cv_language': cv_language, 'cl_language': cl_language}
+    if documents:
+        kwargs['documents'] = documents
+    t = threading.Thread(target=bg_generate, args=(job_id, instructions), kwargs=kwargs)
     t.start()
     return jsonify({'success': True, 'writing_assets': True})
 

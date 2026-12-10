@@ -339,7 +339,10 @@ letter is addressed to the office hiring for the role - the job's location -
 and to the company's headquarters only for remote or regional roles (a Swiss
 role at a US agency was addressed to its US headquarters).
 Both documents follow the advert's language by default, and Regenerate on
-the dashboard can pick another for each. The CV is written in English and
+the dashboard can pick another for each. Regenerate can also write only
+one of them (`documents`: its two checkboxes, both ticked by default): the
+other is carried into the new folder as it was (`carry_over`), or written
+after all when the job has none. The CV is written in English and
 then translated stretch by stretch of
 formatting (`translate_docx`); a letter not in English gets its header -
 "Hiring Team", country names, the sender band's text box - translated on the

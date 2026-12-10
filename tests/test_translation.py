@@ -382,3 +382,52 @@ def test_stop_is_asked_only_of_a_job_being_written(monkeypatch):
     monkeypatch.setattr(app, 'STOP_WRITING', set())
     assert client.post('/api/jobs/x/stop-writing').get_json() == {'success': True}
     assert app.STOP_WRITING == {'x'}
+
+
+def test_a_document_not_asked_for_is_carried_over(tmp_path, monkeypatch):
+    monkeypatch.setattr(generator, 'OUTPUT_DIR', str(tmp_path))
+    old = tmp_path / '20260101_Example_1'
+    old.mkdir()
+    for name in ('20260101_Example_CV.docx', '20260101_Example_CV.pdf', '20260101_Example_CoverLetter.docx',
+                 '20260101_Example_CoverLetter.pdf', '20260101_Example_CoverLetter.md', '01_form.png'):
+        (old / name).write_text(name)
+    assert len(generator._previous_files('1', 'cover_letter')) == 3
+    generator.set_aside_previous('1')
+    new = tmp_path / '20260102_Example_1'
+    new.mkdir()
+    docx = generator.carry_over('1', 'cover_letter', str(new))
+    assert docx == str(new / '20260101_Example_CoverLetter.docx')
+    assert sorted(p.name for p in new.iterdir()) == ['20260101_Example_CoverLetter.docx',
+                                                     '20260101_Example_CoverLetter.md',
+                                                     '20260101_Example_CoverLetter.pdf']
+    assert generator.carry_over('2', 'cv', str(new)) is None
+
+
+def test_regenerate_takes_the_documents_to_write(tmp_path, monkeypatch):
+    import app as dashboard
+    path = str(tmp_path / 'jobs.db')
+    monkeypatch.setattr(db, 'DB_FILE', path)
+    monkeypatch.setattr(dashboard, 'DB_FILE', path)
+    db.init_db()
+    db.add_job('1', 'Role', 'Example AG', '', 'text', 'x')
+    calls = []
+
+    class Inline:
+        def __init__(self, target, args, kwargs):
+            calls.append(kwargs)
+
+        def start(self):
+            pass
+    monkeypatch.setattr('threading.Thread', Inline)
+    monkeypatch.setattr(dashboard, 'WRITING', set())
+    client = dashboard.app.test_client()
+    assert client.post('/api/jobs/1/regenerate', json={'documents': []}).status_code == 400
+    for asked in (['cover_letter'], ['cv', 'cover_letter']):
+        dashboard.WRITING.clear()
+        assert client.post('/api/jobs/1/regenerate', json={'documents': asked}).status_code == 200
+    assert calls[0]['documents'] == ['cover_letter'] and 'documents' not in calls[1]
+    conn = db.get_connection()
+    notes = [r[0] for r in conn.execute("SELECT note FROM job_history WHERE job_id = '1' "
+                                        "AND event_type = 'regenerate_requested' ORDER BY id")]
+    conn.close()
+    assert notes == ['Documents: the cover letter only', None]

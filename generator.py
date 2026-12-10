@@ -1257,6 +1257,39 @@ def restore_previous(job_id):
     return True
 
 
+DOCUMENT_KINDS = {'cv': ('CV', 'Resume'), 'cover_letter': ('CoverLetter',)}
+
+
+def _previous_files(job_id, kind):
+    """The files of the job's earlier CV ('cv') or cover letter
+    ('cover_letter'), in its current folder or the one set aside."""
+    words = '|'.join(DOCUMENT_KINDS[kind])
+    found = []
+    for base in (_previous_dir(), OUTPUT_DIR):
+        for d in (os.listdir(base) if os.path.isdir(base) else []):
+            folder = os.path.join(base, d)
+            if d.endswith(f'_{job_id}') and os.path.isdir(folder):
+                found += [os.path.join(folder, f) for f in os.listdir(folder)
+                          if re.search(rf'(?:^|_)(?:{words})(?=_|\.)', f)]
+        if found:
+            break
+    return found
+
+
+def carry_over(job_id, kind, job_dir):
+    """Copy the earlier document of that kind, set aside, into `job_dir`: it
+    was not asked to be rewritten. Returns its .docx there (None without one)."""
+    import shutil
+    docx = None
+    for path in _previous_files(job_id, kind):
+        target = os.path.join(job_dir, os.path.basename(path))
+        if os.path.abspath(path) != os.path.abspath(target):
+            shutil.copy2(path, target)
+        if target.endswith('.docx'):
+            docx = target
+    return docx
+
+
 def drop_previous(job_id):
     import shutil
     if os.path.isdir(_previous_dir()):
@@ -1266,13 +1299,14 @@ def drop_previous(job_id):
 
 
 async def generate_for_job(job_id, custom_instructions=None, final_status='generated',
-                           cv_language=None, cl_language=None, on_progress=None):
+                           cv_language=None, cl_language=None, on_progress=None, documents=None):
     """Write the job's CV and cover letter (see `_generate_for_job`). The
     earlier documents are kept aside while it runs: dropped when it
     finishes, put back when it fails or is stopped (`Stopped`)."""
     try:
         ok = await _generate_for_job(job_id, custom_instructions, final_status,
-                                     cv_language, cl_language, on_progress)
+                                     cv_language, cl_language, on_progress,
+                                     **({'documents': documents} if documents else {}))
     except BaseException:
         restore_previous(job_id)
         raise
@@ -1284,7 +1318,7 @@ async def generate_for_job(job_id, custom_instructions=None, final_status='gener
 
 
 async def _generate_for_job(job_id, custom_instructions=None, final_status='generated',
-                            cv_language=None, cl_language=None, on_progress=None):
+                            cv_language=None, cl_language=None, on_progress=None, documents=None):
     """Write the job's CV and cover letter.
 
     By default both follow the advert's language: the CV is written in English
@@ -1292,7 +1326,9 @@ async def _generate_for_job(job_id, custom_instructions=None, final_status='gene
     `cl_language` ask for a specific one (the dashboard's Regenerate dropdowns;
     "English" there keeps an English CV for a French advert).
     `on_progress(message)` hears each step as it starts (the dashboard shows
-    them in the job's detail view).
+    them in the job's detail view). `documents` names the ones to write
+    ('cv', 'cover_letter'; both when empty): the other is kept as it was,
+    carried into the new folder - or written after all when there is none.
     """
     import db
 
@@ -1381,11 +1417,16 @@ async def _generate_for_job(job_id, custom_instructions=None, final_status='gene
     norms_text = cv_norms.prompt_block(norms, page_limit if page_limit < baseline_page_count else None)
     profile = load_profile()
     norm_notes = []
+    wanted = set(documents or ()) & set(DOCUMENT_KINDS) or set(DOCUMENT_KINDS)
+    write_cv = 'cv' in wanted or not any(f.endswith('.docx') for f in _previous_files(job_id, 'cv'))
+    write_cl = 'cover_letter' in wanted or not any(f.endswith('.docx')
+                                                   for f in _previous_files(job_id, 'cover_letter'))
+    writing = ' and '.join(n for n, on in (('CV', write_cv), ('cover letter', write_cl)) if on)
 
     max_attempts = 2
     for attempt in range(1, max_attempts + 1):
         try:
-            step('Writing the CV and cover letter texts' + (' - second try, shorter' if attempt > 1 else ''))
+            step(f'Writing the {writing} text' + ('s' if write_cv and write_cl else '') + (' - second try, shorter' if attempt > 1 else ''))
             texts = generate_tailored_texts(groq_client, gemini_client, job, cv_text, dossier_text,
                                             custom_instructions, cl_language, norms_text)
             if not texts:
@@ -1423,12 +1464,21 @@ async def _generate_for_job(job_id, custom_instructions=None, final_status='gene
         new_cv_md = os.path.join(job_dir, document_name(cv_term, safe_company, today, '.md'))
         new_cl_md = os.path.join(job_dir, document_name('CoverLetter', safe_company, today, '.md'))
         
+        # A document not asked for is the earlier one, as it was.
+        if not write_cv:
+            step('Keeping the CV as it was')
+            new_cv_docx = carry_over(job_id, 'cv', job_dir) or new_cv_docx
+        if not write_cl:
+            step('Keeping the cover letter as it was')
+            new_cl_docx = carry_over(job_id, 'cover_letter', job_dir) or new_cl_docx
+
         # Adapt DOCX files
-        step('Filling in the CV template')
-        adapt_cv(CV_PATH, new_cv_docx, texts)
-        norm_notes = apply_cv_norms(new_cv_docx, job_norms, profile)
+        if write_cv:
+            step('Filling in the CV template')
+            adapt_cv(CV_PATH, new_cv_docx, texts)
+            norm_notes = apply_cv_norms(new_cv_docx, job_norms, profile)
         cv_language = cv_language or jd_language
-        if not is_english(cv_language):
+        if write_cv and not is_english(cv_language):
             print(f"Translating the CV into {cv_language}...")
             try:
                 step(f'Translating the CV into {cv_language}')
@@ -1443,34 +1493,35 @@ async def _generate_for_job(job_id, custom_instructions=None, final_status='gene
         letter_lang = sanitize_generated_texts(texts, company, location, jd_language, cl_language)
         company_hq = texts['company_hq']
         display_company = texts['display_company']
-        step('Laying out the cover letter' + (f' ({letter_lang})' if letter_lang else ''))
-        hiring_manager_name = addressee(job_id, hiring_manager_name, texts)
-        texts['cover_letter_body'] = named_greeting(texts['cover_letter_body'], letter_lang,
-                                                    hiring_manager_name, texts.get('hiring_manager_gender'))
-        adapt_cl(CL_PATH, new_cl_docx, texts['cover_letter_body'], company, display_company, company_hq,
-                 hiring_manager_name, letter_lang, gender=texts.get('hiring_manager_gender'),
-                 street=texts.get('office_street'), postcode=texts.get('office_postcode'))
-        for path, lang in ((new_cv_docx, cv_language), (new_cl_docx, letter_lang)):
+        if write_cl:
+            step('Laying out the cover letter' + (f' ({letter_lang})' if letter_lang else ''))
+            hiring_manager_name = addressee(job_id, hiring_manager_name, texts)
+            texts['cover_letter_body'] = named_greeting(texts['cover_letter_body'], letter_lang,
+                                                        hiring_manager_name, texts.get('hiring_manager_gender'))
+            adapt_cl(CL_PATH, new_cl_docx, texts['cover_letter_body'], company, display_company, company_hq,
+                     hiring_manager_name, letter_lang, gender=texts.get('hiring_manager_gender'),
+                     street=texts.get('office_street'), postcode=texts.get('office_postcode'))
+        written = [(path, lang, md) for on, path, lang, md in (
+            (write_cv, new_cv_docx, cv_language, new_cv_md), (write_cl, new_cl_docx, letter_lang, new_cl_md)) if on]
+        for path, lang, md in written:
             apply_spelling(path, spelling_for(lang, location, company_hq))
-        
-        # Save MD format
-        with open(new_cv_md, 'w') as f:
-            f.write(extract_text(new_cv_docx))
-        with open(new_cl_md, 'w') as f:
-            f.write(extract_text(new_cl_docx))
+            with open(md, 'w') as f:               # the text, as Markdown
+                f.write(extract_text(path))
         
         # Convert to PDF
         print(f"Converting DOCX to PDF for {company} (Attempt {attempt})...")
         try:
-            step('Converting the CV to PDF')
-            convert_to_pdf_libreoffice(new_cv_docx)
-            step('Converting the cover letter to PDF')
-            convert_to_pdf_libreoffice(new_cl_docx)
+            if write_cv:
+                step('Converting the CV to PDF')
+                convert_to_pdf_libreoffice(new_cv_docx)
+            if write_cl:
+                step('Converting the cover letter to PDF')
+                convert_to_pdf_libreoffice(new_cl_docx)
         except Exception as e:
             print(f"PDF conversion failed: {e}")
             
         new_cv_pdf = new_cv_docx.replace('.docx', '.pdf')
-        new_page_count = get_pdf_page_count(new_cv_pdf)
+        new_page_count = get_pdf_page_count(new_cv_pdf) if write_cv else None      # a kept CV is not refitted
         
  
         if new_page_count and new_page_count > page_limit:
@@ -1507,6 +1558,8 @@ async def _generate_for_job(job_id, custom_instructions=None, final_status='gene
     # never passed over as finished.
     for docx in (new_cv_docx, new_cl_docx):
         pdf = os.path.splitext(docx)[0] + '.pdf'
+        if not os.path.exists(docx):
+            continue
         if not os.path.exists(pdf) or os.path.getmtime(pdf) < os.path.getmtime(docx):
             try:
                 step(f'Converting {os.path.basename(docx)} to PDF again')
@@ -1529,7 +1582,7 @@ async def _generate_for_job(job_id, custom_instructions=None, final_status='gene
                                   + ''.join(f', {k}' for k in included) + ')')
         except Exception as e:
             norm_notes.append(f'the dossier PDF could not be built ({e})')
-    if job_norms:
+    if job_norms and write_cv:
         cursor.execute("""INSERT INTO job_history (job_id, event_type, note, created_at)
                           VALUES (?, 'note_added', ?, ?)""",
                        (job_id, f"CV norms for {job_norms['country'].title()} ({job_norms['label']}): "

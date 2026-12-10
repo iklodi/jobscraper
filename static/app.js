@@ -930,6 +930,11 @@ function renderJobDetails(job) {
                 </div>
                 <div id="regen-options-${job.job_id}" style="display: none; margin-top: 15px;">
                     <div class="regen-languages" id="regen-languages-${job.job_id}">
+                        <div class="regen-documents">
+                            <span>Write again:</span>
+                            <label><input type="checkbox" id="regen-cv-${job.job_id}" checked> CV</label>
+                            <label><input type="checkbox" id="regen-cl-${job.job_id}" checked> Cover letter</label>
+                        </div>
                         <label>CV language
                             <select id="regen-cv-lang-${job.job_id}">${languageOptions(`Default (${job.jd_language || 'posting language'})`, job.jd_language)}</select>
                         </label>
@@ -1141,6 +1146,10 @@ window.submitRegen = async function(jobId) {
     const instructions = document.getElementById(`regen-instructions-${jobId}`).value;
     const body = { instructions };
     if (mode === 'regenerate') {
+        // Both ticked by default; the one left out is kept as it is.
+        body.documents = [['cv', 'regen-cv'], ['cover_letter', 'regen-cl']]
+            .filter(([, id]) => document.getElementById(`${id}-${jobId}`).checked).map(([name]) => name);
+        if (!body.documents.length) { alert('Tick the CV, the cover letter or both.'); return; }
         body.cv_language = document.getElementById(`regen-cv-lang-${jobId}`).value;
         body.cl_language = document.getElementById(`regen-cl-lang-${jobId}`).value;
     }

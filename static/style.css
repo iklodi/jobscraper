@@ -775,6 +775,8 @@ h1 {
 
 /* Regenerate's CV and cover-letter language pickers. */
 .regen-languages { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
+.regen-documents { flex-basis: 100%; display: flex; gap: 16px; align-items: center; font-size: 0.85rem; }
+.regen-languages .regen-documents label { flex-direction: row; align-items: center; gap: 6px; flex: none; min-width: 0; font-size: 0.85rem; opacity: 1; cursor: pointer; }
 .regen-languages label { display: flex; flex-direction: column; gap: 4px; flex: 1; min-width: 180px; font-size: 0.8rem; opacity: 0.85; }
 .regen-languages select {
     padding: 8px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.1);

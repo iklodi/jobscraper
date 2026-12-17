@@ -1084,3 +1084,7 @@ h1 {
 .export-status { margin-top: 1rem; font-size: 0.9rem; color: var(--text-secondary); line-height: 1.5; word-break: break-word; }
 .export-status code { word-break: break-all; }
 @media (max-width: 768px) { .export-note, .export-fields-actions, .export-fields { margin-left: 0; } }
+
+/* Mark as Applied: green, the one button that records an application sent. */
+.btn-applied { background: #16a34a; border-color: #16a34a; color: white; }
+.btn-applied:hover { background: #15803d; box-shadow: 0 0 10px rgba(22, 163, 74, 0.45); }

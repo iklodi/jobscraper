@@ -871,7 +871,7 @@ function renderJobDetails(job) {
             contextButtonsHtml = `
                 ${applyNowButton(job.job_id)}
                 ${fillNowButton(job.job_id)}
-                <button class="btn btn-primary" onclick="showApplyOptions('${job.job_id}')">Mark as Applied</button>
+                <button class="btn btn-applied" onclick="showApplyOptions('${job.job_id}')">Mark as Applied</button>
                 <button class="btn" style="background-color: #ef4444; border-color: #ef4444; color: white;" onclick="showFailedOptions('${job.job_id}')">Mark as Failed</button>
                 <button class="btn btn-primary" style="background-color: #ef4444; border-color: #ef4444;" onclick="changeJobStatus('${job.job_id}', 'rejected')">✗ Discard</button>
             `;
@@ -880,13 +880,13 @@ function renderJobDetails(job) {
             // candidate's own account. So: a link, and the bookkeeping buttons.
             contextButtonsHtml = `
                 <a class="btn btn-primary" href="${job.link}" target="_blank" rel="noopener">🔗 Apply on LinkedIn</a>
-                <button class="btn btn-primary" onclick="showApplyOptions('${job.job_id}')">✓ Applied - Mark as Applied</button>
+                <button class="btn btn-applied" onclick="showApplyOptions('${job.job_id}')">✓ Applied - Mark as Applied</button>
                 <button class="btn" style="background-color: #ef4444; border-color: #ef4444; color: white;" onclick="showFailedOptions('${job.job_id}')">Mark as Failed</button>
                 <button class="btn btn-primary" style="background-color: #ef4444; border-color: #ef4444;" onclick="changeJobStatus('${job.job_id}', 'rejected')">✗ Discard</button>
             `;
         } else if (job.status === 'ready_to_submit') {
             contextButtonsHtml = `
-                <button class="btn btn-primary" onclick="showApplyOptions('${job.job_id}')">✓ Submitted - Mark as Applied</button>
+                <button class="btn btn-applied" onclick="showApplyOptions('${job.job_id}')">✓ Submitted - Mark as Applied</button>
                 ${applyNowButton(job.job_id, '📤 Apply Now (retry)')}
                 ${fillNowButton(job.job_id, '📝 Fill Now (retry)')}
                 <button class="btn" style="background-color: #ef4444; border-color: #ef4444; color: white;" onclick="showFailedOptions('${job.job_id}')">Mark as Failed</button>

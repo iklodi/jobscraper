@@ -928,7 +928,7 @@ function renderJobDetails(job) {
                 
                 <div id="apply-options-${job.job_id}" style="display: none; margin-top: 15px; margin-bottom: 15px;">
                     <textarea id="apply-notes-${job.job_id}" placeholder="Application details/notes..." style="width: 100%; height: 80px; padding: 10px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.1); background: rgba(0,0,0,0.2); color: white; margin-bottom: 10px; font-family: inherit; resize: vertical;"></textarea>
-                    <button class="btn btn-primary" onclick="submitApplied('${job.job_id}')">Save & Mark Applied</button>
+                    <button class="btn btn-applied" onclick="submitApplied('${job.job_id}')">Save & Mark Applied</button>
                 </div>
                 
                 <div id="declined-options-${job.job_id}" style="display: none; margin-top: 15px; margin-bottom: 15px;">

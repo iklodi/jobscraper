@@ -662,6 +662,80 @@ def apply_spelling(path, pairs):
         doc.save(path)
 
 
+def home_town():
+    """The candidate's town: HOME_CITY up to its comma."""
+    return os.environ.get('HOME_CITY', '').split(',')[0].strip()
+
+
+def town_hidden(country, region, arrangement, location=''):
+    """True when the documents should give the candidate's country and not
+    the town: COMMUTE_REGIONS (.env; empty = always the town) lists the
+    regions within commuting distance, and the job is abroad or in another
+    region, or in one that is not known. A remote job shows the town."""
+    near = {r.strip().lower() for r in os.environ.get('COMMUTE_REGIONS', '').split(',') if r.strip()}
+    if not near or not home_town() or (arrangement or '').strip().lower() == 'remote':
+        return False
+    home = locales.home_country()
+    where = locales.country_of(country, location, default=None)
+    if home and where and where != home:
+        return True
+    return (region or '').strip().lower() not in near
+
+
+def without_town(text, town, countries=()):
+    """(text, changed): `text` with the town taken out where it is part of
+    an address or a date line - "Town (Country)", "Town, Country", and a
+    line starting "Town, " - as the characters to keep. A sentence that
+    merely names the town is left alone."""
+    import re
+    name = re.escape(town)
+    drop, upper = set(), set()
+    for m in re.finditer(rf'\b{name}\s*\(\s*[^()\n]*?(\s*\))', text):
+        drop.update(range(m.start(), text.index('(', m.start()) + 1))
+        drop.update(range(m.start(1), m.end(1)))
+    for m in re.finditer(rf'^[ \t]*{name}\s*,[ \t]*', text, re.M):
+        drop.update(range(m.start(), m.end()))
+        upper.add(m.end())
+    if countries:
+        names = '|'.join(re.escape(c) for c in countries)
+        for m in re.finditer(rf'\b{name}\s*,\s*(?=(?:{names})\b)', text, re.I):
+            drop.update(range(m.start(), m.end()))
+    keep = [(c.upper() if i in upper else c) if i not in drop else None for i, c in enumerate(text)]
+    return keep, bool(drop)
+
+
+def hide_home_town(path):
+    """Take the candidate's town out of a document's addresses and date
+    line (`without_town`), run by run so the formatting stays. True if
+    anything changed."""
+    town = home_town()
+    if not town:
+        return False
+    home = locales.home_country()
+    countries = ((home,) + tuple(locales.COUNTRIES.get(home, {}).get('names', ()))) if home else ()
+    doc = Document(path)
+    changed = False
+    for p in all_paragraphs(doc):
+        runs = list(p.runs)
+        text = ''.join(r.text for r in runs)
+        if town not in text:
+            continue
+        keep, hit = without_town(text, town, countries)
+        if not hit:
+            continue
+        at = 0
+        for run in runs:
+            size = len(run.text)
+            new = ''.join(c for c in keep[at:at + size] if c is not None)
+            if new != run.text:
+                run.text = new
+            at += size
+        changed = True
+    if changed:
+        doc.save(path)
+    return changed
+
+
 def spelling_for(language, *places):
     """The spelling rules of any country named in `places`, for `language`."""
     pairs = []
@@ -1290,6 +1364,136 @@ def carry_over(job_id, kind, job_dir):
     return docx
 
 
+def date_forms():
+    """Every way a letter's date is written, as functions of a day: each
+    country's numeric format, and each language's written-out form."""
+    formats = {locales.DEFAULT_DATE} | {c['date'] for c in locales.COUNTRIES.values() if c.get('date')}
+    forms = [lambda day, f=f: day.strftime(f) for f in sorted(formats)]
+
+    def written(language):
+        def form(day):
+            text = locales.letter_date(language, day, 'X')
+            return text[3:] if text else None           # without the "X, " place
+        return form
+    return forms + [written(language) for language in locales.LANGUAGE_CODES]
+
+
+def redate_docx(path, old, new):
+    """Replace the date `old` by `new` wherever the document writes it, in
+    the form it has there. Returns how many places changed."""
+    doc = Document(path)
+    pairs = []
+    for form in date_forms():
+        try:
+            before, after = form(old), form(new)
+        except Exception:
+            continue
+        if before and after and (before, after) not in pairs:
+            pairs.append((before, after))
+    pairs.sort(key=lambda pair: -len(pair[0]))
+    changed = 0
+    for paragraph in all_paragraphs(doc):
+        for before, after in pairs:
+            if before not in paragraph.text:
+                continue
+            runs = [r for r in paragraph.runs if before in r.text]
+            if runs:                         # within one run: its formatting stays
+                for run in runs:
+                    run.text = run.text.replace(before, after)
+            else:
+                replace_text_in_paragraph(paragraph, before, after)
+            changed += 1
+            break
+    if changed:
+        doc.save(path)
+    return changed
+
+
+def _name_date(name):
+    """The day a generated file or folder is named after (its YYYYMMDD)."""
+    for digits in re.findall(r'(?<!\d)(\d{8})(?!\d)', name):
+        try:
+            return datetime.datetime.strptime(digits, '%Y%m%d').date()
+        except ValueError:
+            continue
+    return None
+
+
+def refresh_dates(job_id, today=None, convert=None, on_progress=None):
+    """Give a job's existing documents today's date without writing them
+    again: the date in the cover letter, the date in every file name and in
+    the folder's. Only the letter's PDF is converted again (and the dossier
+    PDF rebuilt when there is one). Returns {'changed', 'folder', 'note'};
+    raises ValueError when the job has no documents."""
+    today = today or datetime.date.today()
+    stamp = today.strftime('%Y%m%d')
+    convert = convert or convert_to_pdf_libreoffice
+    step = on_progress or (lambda message: None)
+    folders = [d for d in (os.listdir(OUTPUT_DIR) if os.path.isdir(OUTPUT_DIR) else [])
+               if d.endswith(f'_{job_id}') and os.path.isdir(os.path.join(OUTPUT_DIR, d))]
+    if not folders:
+        raise ValueError('This job has no documents yet.')
+    folder = sorted(folders)[-1]
+    job_dir = os.path.join(OUTPUT_DIR, folder)
+    words = {kind: '|'.join(terms) for kind, terms in DOCUMENT_KINDS.items()}
+    is_kind = lambda name, kind: re.search(rf'(?:^|_)(?:{words[kind]})(?=_|\.)', name)
+
+    notes, changed = [], False
+    letters = [f for f in os.listdir(job_dir) if f.endswith('.docx') and is_kind(f, 'cover_letter')]
+    for name in letters:
+        path = os.path.join(job_dir, name)
+        days = [d for d in (_name_date(name), _name_date(folder)) if d and d != today]
+        step('Changing the date in the cover letter')
+        done = 0
+        for day in dict.fromkeys(days):
+            done = redate_docx(path, day, today)
+            if done:
+                break
+        if done:
+            changed = True
+            step('Converting the cover letter to PDF')
+            try:
+                convert(path)
+            except Exception as e:
+                notes.append(f'no new PDF of the cover letter ({e})')
+        elif days:
+            notes.append('the date was not found in the cover letter, which is unchanged')
+
+    # The names: every file carrying an earlier date, then the folder.
+    step('Renaming the files')
+    renamed = {}
+    for name in sorted(os.listdir(job_dir)):
+        day = _name_date(name)
+        if not day or day == today or not (is_kind(name, 'cv') or is_kind(name, 'cover_letter')
+                                           or re.search(r'(?:^|_)Dossier(?=_|\.)', name)):
+            continue
+        target = name.replace(day.strftime('%Y%m%d'), stamp)
+        if os.path.exists(os.path.join(job_dir, target)):
+            os.remove(os.path.join(job_dir, target))
+        os.rename(os.path.join(job_dir, name), os.path.join(job_dir, target))
+        renamed[name] = target
+        changed = True
+    day = _name_date(folder)
+    if day and day != today:
+        target = folder.replace(day.strftime('%Y%m%d'), stamp, 1)
+        if not os.path.exists(os.path.join(OUTPUT_DIR, target)):
+            os.rename(job_dir, os.path.join(OUTPUT_DIR, target))
+            folder, job_dir, changed = target, os.path.join(OUTPUT_DIR, target), True
+
+    # A dossier PDF holds the letter: build it again from the new one.
+    files = os.listdir(job_dir)
+    pdf_of = lambda kind: next((os.path.join(job_dir, f) for f in files
+                                if f.endswith('.pdf') and is_kind(f, kind)), None)
+    for name in [f for f in files if f.endswith('.pdf') and re.search(r'(?:^|_)Dossier(?=_|\.)', f)]:
+        if pdf_of('cover_letter') and pdf_of('cv'):
+            step('Building the application dossier PDF again')
+            try:
+                build_dossier(os.path.join(job_dir, name), pdf_of('cover_letter'), pdf_of('cv'), load_profile())
+            except Exception as e:
+                notes.append(f'the dossier PDF was not rebuilt ({e})')
+    return {'changed': changed, 'folder': folder, 'renamed': renamed, 'note': '; '.join(notes)}
+
+
 def drop_previous(job_id):
     import shutil
     if os.path.isdir(_previous_dir()):
@@ -1398,8 +1602,9 @@ async def _generate_for_job(job_id, custom_instructions=None, final_status='gene
     # The job's regional CV norms (cv_norms.py): first from its location; the
     # employer's headquarters, known once the model has answered, can still
     # drop the photo. CV_PAGE_LIMIT=template keeps the template's own length.
-    stored = conn.execute('SELECT country, work_arrangement FROM jobs WHERE job_id = ?', (job_id,)).fetchone()
-    stored_country, arrangement = stored if stored else (None, None)
+    stored = conn.execute('SELECT country, work_arrangement, region FROM jobs WHERE job_id = ?',
+                          (job_id,)).fetchone()
+    stored_country, arrangement, stored_region = stored if stored else (None, None, None)
     if not jd_language:
         # The scorer left the advert's language blank: read it off the advert,
         # or both documents would come out in English.
@@ -1415,6 +1620,11 @@ async def _generate_for_job(job_id, custom_instructions=None, final_status='gene
     if hard_limit:
         page_limit = min(page_limit, hard_limit)
     norms_text = cv_norms.prompt_block(norms, page_limit if page_limit < baseline_page_count else None)
+    # Outside commuting distance the documents give the country, not the town.
+    hide_town = town_hidden(stored_country, stored_region, arrangement, location)
+    if hide_town:
+        norms_text = (norms_text + '\n' if norms_text else '') + (
+            f"- Do not name the candidate's home town ({home_town()}) anywhere: say the country only.")
     profile = load_profile()
     norm_notes = []
     wanted = set(documents or ()) & set(DOCUMENT_KINDS) or set(DOCUMENT_KINDS)
@@ -1504,6 +1714,8 @@ async def _generate_for_job(job_id, custom_instructions=None, final_status='gene
         written = [(path, lang, md) for on, path, lang, md in (
             (write_cv, new_cv_docx, cv_language, new_cv_md), (write_cl, new_cl_docx, letter_lang, new_cl_md)) if on]
         for path, lang, md in written:
+            if hide_town:
+                hide_home_town(path)
             apply_spelling(path, spelling_for(lang, location, company_hq))
             with open(md, 'w') as f:               # the text, as Markdown
                 f.write(extract_text(path))

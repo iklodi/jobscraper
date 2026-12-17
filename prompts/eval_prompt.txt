@@ -46,6 +46,8 @@ Whatever your verdict, you MUST also determine:
 1. "is_recruiter": A boolean (true/false). Set to true if the job is posted by a recruiting/staffing agency (e.g. Optomi, Hays, Michael Page). Set to false if it's a direct role with the employing company.
 2. "hiring_manager_name": The full name of the hiring manager or recruiter, IF the job description names one - including the person named as the contact for questions about the role ("Renseignements", "Auskunft", "Kontakt", "For more information, contact ..."). Give the name only, without title or function. Null if no person is named (a team or a mailbox is not a person).
 3. "jd_language": The language the job description is primarily written in (e.g. "English", "French", "German").
+4. "likely_clients": ONLY when is_recruiter is true and the advert does not name the company the role is really for: name the two or three real companies or organisations it is most likely to be, most likely first. You MUST give actual names, never only a description of the kind of organisation and never "too thin to tell": work from every clue in the advert (sector, town or postcode, size, ownership, products, systems, wording) and from what you know of the employers of that kind in that place, and commit to your best candidates even when unsure - it is read as a guess. Format: the names, then a few words on the clue in brackets, e.g. "Example Energy, Example Power or Example Grid (Valais utility, SAP IS-U)". One line, under 150 characters. Null only when the employer is named or the role is direct.
+5. "application_deadline": the last day applications are accepted, ONLY if the advert states one ("Apply by", "Closing date", "Délai de candidature", "Bewerbungsfrist", "jusqu'au", "bis zum"), as "YYYY-MM-DD". If it gives the day and month without a year, use the year 0000 ("0000-12-16"). Null when no such date is stated: a start date, the date the advert was posted, an interview date or "as soon as possible" is not a deadline.
 
 Your response must be valid JSON in the following format:
 {
@@ -58,6 +60,8 @@ Your response must be valid JSON in the following format:
     "salary_annual": 145000,
     "is_recruiter": false,
     "hiring_manager_name": "Jane Doe",
+    "likely_clients": null,
+    "application_deadline": null,
     "jd_language": "English",
     "work_arrangement": "hybrid",
     "country": {example_country},

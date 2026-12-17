@@ -115,7 +115,9 @@ def init_db():
     # salary_annual: the scorer's pay estimate as one annual figure in
     # SALARY_CURRENCY, for sorting the board by pay.
     for column in ('factor_scores TEXT', 'scored_by TEXT', 'salary_annual REAL', 'apply_type TEXT', 'fetch_attempts INTEGER DEFAULT 0', 'apply_url TEXT',
-                   'snippet TEXT', 'track TEXT', 'work_arrangement TEXT', 'country TEXT', 'region TEXT'):
+                   'snippet TEXT', 'track TEXT', 'work_arrangement TEXT', 'country TEXT', 'region TEXT',
+                   'likely_clients TEXT',
+                   'deadline TEXT'):                # the advert's closing date, YYYY-MM-DD          # a recruiter's unnamed end client, guessed by the scorer
         try:
             cursor.execute(f'ALTER TABLE jobs ADD COLUMN {column}')
         except sqlite3.OperationalError:
@@ -349,6 +351,30 @@ def set_location_facts(job_id, facts):
     conn = get_connection()
     conn.execute('UPDATE jobs SET work_arrangement = ?, country = ?, region = ? WHERE job_id = ?',
                  (facts.get('work_arrangement') or 'unknown', facts.get('country'), facts.get('region'), job_id))
+    conn.commit()
+    conn.close()
+
+
+def set_deadline(job_id, day):
+    """Store (or clear) the advert's closing date, 'YYYY-MM-DD'."""
+    conn = get_connection()
+    conn.execute('UPDATE jobs SET deadline = ? WHERE job_id = ?', (day or None, job_id))
+    conn.commit()
+    conn.close()
+
+
+def job_added(job_id):
+    """When the job was added (its created_at), or None."""
+    conn = get_connection()
+    row = conn.execute('SELECT created_at FROM jobs WHERE job_id = ?', (job_id,)).fetchone()
+    conn.close()
+    return str(row[0]) if row and row[0] else None
+
+
+def set_likely_clients(job_id, guess):
+    """Store (or clear) the scorer's guess at a recruiter's end client."""
+    conn = get_connection()
+    conn.execute('UPDATE jobs SET likely_clients = ? WHERE job_id = ?', (guess or None, job_id))
     conn.commit()
     conn.close()
 

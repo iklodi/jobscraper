@@ -701,6 +701,15 @@ h1 {
     color: #99f6e4;
 }
 
+/* The advert's closing date: red, and struck through once it has passed. */
+.meta-deadline {
+    background: rgba(239, 68, 68, 0.18);
+    color: #f87171;
+    border: 1px solid rgba(239, 68, 68, 0.5);
+    font-weight: 600;
+}
+.meta-deadline-passed { opacity: 0.75; text-decoration: line-through; }
+
 /* An application that failed: the job stays in Approved, tagged red. */
 .meta-failed {
     background: rgba(239, 68, 68, 0.18);
@@ -824,7 +833,10 @@ h1 {
     cursor: pointer;
 }
 .selection-bar .bulk-actions option { background: #1e293b; }
-.card-header .card-company { flex: 1; }
+/* A long id (a Job-Room one has 36 characters) wraps inside the card rather
+   than widening it and the column. */
+.card-header .card-company { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.card-header .card-score { flex: 0 0 auto; }
 
 /* The board-wide track filter, above the columns. */
 .board-filters {
@@ -1029,6 +1041,7 @@ h1 {
 
 
 /* The scorer's reasoning: Pros and Cons lists, then remarks. */
+.likely-clients { margin: 4px 0 10px; padding: 8px 10px; border-radius: 8px; background: rgba(245, 158, 11, 0.12); border-left: 3px solid #f59e0b; font-size: 0.9rem; }
 .reasoning-head { margin: 12px 0 4px; font-size: 0.9rem; font-weight: 600; }
 .reasoning-pros { color: #4ade80; }
 .reasoning-cons { color: #f87171; }

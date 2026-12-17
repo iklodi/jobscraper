@@ -58,6 +58,10 @@ EVAL_SCHEMA = {
         'salary_annual': {'type': ['integer', 'null']},
         'is_recruiter': {'type': ['boolean', 'null']},
         'hiring_manager_name': {'type': ['string', 'null']},
+        # A recruiter's unnamed end client: a best guess, for the candidate only.
+        'likely_clients': {'type': ['string', 'null']},
+        # The advert's closing date, YYYY-MM-DD (year 0000 when it gives none).
+        'application_deadline': {'type': ['string', 'null']},
         'jd_language': {'type': ['string', 'null']},
         # Facts, not judgements: location_gate() applies the rules to them.
         'work_arrangement': {'type': 'string', 'enum': ['on-site', 'hybrid', 'remote', 'unknown']},
@@ -293,6 +297,100 @@ def rule_out(result, reason):
     result['rule_reason'] = reason
     result['reasoning'] = with_note(result.get('reasoning'), reason)
     return result
+
+
+def deadline(value, added=None):
+    """The advert's closing date as the model gave it, checked: 'YYYY-MM-DD'
+    or None. A date without a year (the model writes 0000) is the first such
+    day on or after the day the job was added (`added`, else today); a date
+    more than a year before that, or two years after, is not believed."""
+    import datetime
+    match = re.match(r'^\s*(\d{4})-(\d{1,2})-(\d{1,2})', str(value or ''))
+    if not match:
+        return None
+    year, month, day = (int(g) for g in match.groups())
+    try:
+        start = datetime.date.fromisoformat(str(added or '')[:10])
+    except ValueError:
+        start = datetime.date.today()
+    try:
+        if year == 0:
+            found = datetime.date(start.year, month, day)
+            if found < start:
+                found = datetime.date(start.year + 1, month, day)
+        else:
+            found = datetime.date(year, month, day)
+    except ValueError:
+        return None
+    if not -366 <= (found - start).days <= 731:
+        return None
+    return found.isoformat()
+
+
+# Wording that announces a closing date, for finding the adverts worth asking about.
+DEADLINE_WORDS = re.compile(
+    r"deadline|closing date|apply by|apply before|applications? (?:close|until|by|must be)|no later than|closes? on"
+    r"|date limite|d[ée]lai de (?:candidature|postulation)|jusqu'au|au plus tard|postuler avant"
+    r"|bewerbungsfrist|bis zum|bis sp[äa]testens|einsendeschluss|scadenza|entro il", re.I)
+DEADLINES_SCHEMA = {
+    'type': 'object',
+    'properties': {'deadlines': {'type': 'array', 'items': {
+        'type': 'object',
+        'properties': {'id': {'type': 'string'}, 'date': {'type': ['string', 'null']}},
+        'required': ['id', 'date']}}},
+    'required': ['deadlines'],
+}
+DEADLINES_PROMPT = """Each block below is an excerpt of a job advert. For each, give "date": the last
+day applications are accepted, as "YYYY-MM-DD", only if the excerpt states one.
+Use the year 0000 when it gives the day and month without a year. null when no
+closing date is stated: a start date, a project deadline or the posting date is
+not one. Answer as {{"deadlines": [{{"id": ..., "date": ...}}, ...]}}.
+
+{blocks}
+"""
+
+
+def fill_deadlines(statuses=None, batch=15, ask=None):
+    """Store the closing date of jobs scored before it was read, for the
+    adverts whose text announces one (DEADLINE_WORDS): the passages around
+    that wording go to the model, many per prompt. Returns how many were set."""
+    ask = ask or (lambda prompt: llm.chat_json(prompt, DEADLINES_SCHEMA, task='scoring'))
+    conn = db.get_connection()
+    where, args = "deadline IS NULL AND COALESCE(description, '') != ''", ()
+    if statuses:
+        where += f" AND status IN ({','.join('?' * len(statuses))})"
+        args = tuple(statuses)
+    rows = conn.execute(f'SELECT job_id, description, created_at FROM jobs WHERE {where}', args).fetchall()
+    conn.close()
+    found = []
+    for job_id, text, added in rows:
+        spots = [m.start() for m in DEADLINE_WORDS.finditer(text)][:3]
+        if spots:
+            excerpt = ' ... '.join(' '.join(text[max(0, at - 150):at + 250].split()) for at in spots)
+            found.append((str(job_id), excerpt, added))
+    filled = 0
+    for start in range(0, len(found), batch):
+        chunk = found[start:start + batch]
+        blocks = '\n\n'.join(f'id: {job_id}\n{excerpt}' for job_id, excerpt, _ in chunk)
+        answer = ask(DEADLINES_PROMPT.format(blocks=blocks)) or {}
+        added_on = {job_id: added for job_id, _, added in chunk}
+        for item in answer.get('deadlines') or []:
+            job_id = str(item.get('id'))
+            day = deadline(item.get('date'), added_on.get(job_id)) if job_id in added_on else None
+            if day:
+                db.set_deadline(job_id, day)
+                filled += 1
+        print(f'[{min(start + batch, len(found))}/{len(found)}] deadlines found: {filled}')
+    return filled
+
+
+def likely_clients(result):
+    """The model's guess at a recruiter's unnamed end client, one short
+    line - None for a direct role or when it gave none."""
+    guess = ' '.join(str(result.get('likely_clients') or '').split())
+    if not result.get('is_recruiter') or guess.lower() in ('', 'null', 'none', 'unknown', 'n/a'):
+        return None
+    return guess[:200]
 
 
 def apply_factors(result, model=None):
@@ -551,6 +649,8 @@ def run_evaluation():
                                 factors=result.get('factors'), scored_by=result.get('scored_by'),
                                 salary_annual=result.get('salary_annual'))
             db.set_location_facts(job_id, result)
+            db.set_likely_clients(job_id, likely_clients(result))
+            db.set_deadline(job_id, deadline(result.get('application_deadline'), db.job_added(job_id)))
         else:
             print("--> Failed to evaluate.")
             
@@ -611,6 +711,8 @@ def evaluate_single_job(job_id, custom_instructions=None):
                             factors=result.get('factors'), scored_by=result.get('scored_by'),
                                 salary_annual=result.get('salary_annual'))
         db.set_location_facts(job_id, result)
+        db.set_likely_clients(job_id, likely_clients(result))
+        db.set_deadline(job_id, deadline(result.get('application_deadline'), db.job_added(job_id)))
         return True
     else:
         print("Failed to evaluate.")
@@ -785,6 +887,13 @@ if __name__ == '__main__':
         load_dotenv(override=True)
         db.init_db()
         print(fill_salary_figures(None if '--all' in sys.argv else ACTIVE_STATUSES + ('new',)))
+        sys.exit()
+    if '--deadlines' in sys.argv:
+        # Closing dates for jobs scored before they were read; --all for every job.
+        from dotenv import load_dotenv
+        load_dotenv(override=True)
+        db.init_db()
+        print(fill_deadlines(None if '--all' in sys.argv else ACTIVE_STATUSES))
         sys.exit()
     if '--move-penalty' in sys.argv:
         from dotenv import load_dotenv

@@ -41,6 +41,7 @@ FIELDS = [
     ('hiring_manager_name', 'Hiring manager / poster'), ('source', 'Found through'),
     ('link', 'Listing'), ('apply_url', 'Employer application link'), ('created_at', 'Added'),
     ('scored_by', 'Scored by'),
+    ('likely_clients', "Recruiter's unnamed end client - the scorer's guess, not a fact"),
 ]
 
 

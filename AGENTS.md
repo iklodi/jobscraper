@@ -294,6 +294,19 @@ into the prompt as `{min_score}` — so the board threshold and the score from
 which the model is asked for the recruiter flag, hiring manager and language
 cannot drift apart. The salary estimate is asked for every job, whatever it
 scores: a job added by link lands on To Do even at 2/10, and should show one.
+For a recruiter's advert that does not name its client the model also gives
+`likely_clients`, a one-line best guess (up to three names and the clue),
+kept only when the recruiter flag is set (`evaluate.likely_clients`), stored
+on the job and shown above the reasoning as a guess. It is for the candidate
+only: the generator never reads it, and no document may name a guessed client.
+It also reads the advert's closing date (`application_deadline`, year 0000
+when the advert gives none), checked and given its year in code
+(`evaluate.deadline`, from the day the job was added) and stored as
+`deadline`. Cards show it in red while the application is still to be sent
+(`deadlineTag` in `app.js`), and To Do and Approved can sort by it (soonest
+first, jobs without one last). `python evaluate.py --deadlines [--all]` reads
+it for jobs scored before, asking only about adverts whose text announces a
+date (`DEADLINE_WORDS`).
 
 **Hard location rules are applied in code** (`location_gate`), not left to the
 model. It reports facts - work arrangement, country, region - which it gets
@@ -342,7 +355,11 @@ Both documents follow the advert's language by default, and Regenerate on
 the dashboard can pick another for each. Regenerate can also write only
 one of them (`documents`: its two checkboxes, both ticked by default): the
 other is carried into the new folder as it was (`carry_over`), or written
-after all when the job has none. The CV is written in English and
+after all when the job has none. **Refresh dates** (`refresh_dates`,
+`/api/jobs/<id>/refresh-dates`) writes nothing again: it puts today's date
+in the existing letter (`redate_docx`, which looks for the day the files are
+named after, in every form `date_forms` knows), converts that letter again,
+and renames the CV's and the letter's files and the folder. The CV is written in English and
 then translated stretch by stretch of
 formatting (`translate_docx`); a letter not in English gets its header -
 "Hiring Team", country names, the sender band's text box - translated on the
@@ -381,7 +398,11 @@ as hints for emphasis (`fit_hints`); its Cons and remarks never do. Semicolons a
 (`no_semicolons`). The job's track and its description go into the prompt, so a business
 analyst application reads like one (`track_vocabulary`). A country's own
 spelling is applied in code (`locales` `spelling`): German documents for a
-Swiss job use ss, never ß.
+Swiss job use ss, never ß. With `COMMUTE_REGIONS` set, a job outside them
+(another region, abroad, or a region not known; never a remote job) gets the
+candidate's country in place of the town (`town_hidden`): `hide_home_town`
+takes the town out of the documents' addresses and the letter's date line,
+and the prompt is told not to name it. Forms still get the real address.
 
 ### `scoring.py` — factors and the composite
 `FACTORS` (name → what the model rates), `DEFAULT_WEIGHTS`, and
@@ -548,7 +569,7 @@ Interviewing, Declined, Discarded (status `rejected`; the
 label changed, the status did not) — every one ordered by last
 modification, newest first, unless its sort control (added to every column by
 `addSortControls` in `app.js`, remembered per column) picks date added, score
-or salary. Salary sorts on `salary_annual`, the scorer's annual figure in
+or salary - or, on To Do and Approved, the deadline. Salary sorts on `salary_annual`, the scorer's annual figure in
 `SALARY_CURRENCY`; `python evaluate.py --salary-figures` fills it for jobs
 scored before it was stored, else the board reads the estimate's text. Every
 column has Clear filters (its text and score filters). The detail view of a

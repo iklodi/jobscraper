@@ -431,3 +431,93 @@ def test_regenerate_takes_the_documents_to_write(tmp_path, monkeypatch):
                                         "AND event_type = 'regenerate_requested' ORDER BY id")]
     conn.close()
     assert notes == ['Documents: the cover letter only', None]
+
+
+def test_the_town_is_left_out_beyond_commuting_distance(tmp_path, monkeypatch):
+    from docx import Document
+    monkeypatch.setenv('HOME_CITY', 'Sion, Switzerland')
+    monkeypatch.setenv('HOME_COUNTRY', 'Switzerland')
+    monkeypatch.delenv('COMMUTE_REGIONS', raising=False)
+    assert generator.town_hidden('Switzerland', 'ZH', 'hybrid') is False, 'off until the regions are set'
+    monkeypatch.setenv('COMMUTE_REGIONS', 'VS, VD')
+    assert generator.town_hidden('Switzerland', 'ZH', 'hybrid') is True
+    assert generator.town_hidden('Switzerland', 'VD', 'on-site') is False
+    assert generator.town_hidden('Switzerland', 'ZH', 'remote') is False
+    assert generator.town_hidden('Germany', '', 'hybrid') is True
+    assert generator.town_hidden(None, None, None, 'Paris, France') is True
+    assert generator.town_hidden('Switzerland', '', 'on-site') is True, 'an unknown region'
+
+    path = str(tmp_path / 'letter.docx')
+    doc = Document()
+    p = doc.add_paragraph()
+    for part in ('Sion (', 'Switzerland', ')'):
+        p.add_run(part).bold = True
+    doc.add_paragraph('Example AG, Sion, Switzerland')
+    doc.add_paragraph('Jane Doe\nExample AG\n\nSion, le 1er décembre 2026')
+    doc.add_paragraph('From Sion, I follow your work closely.')
+    doc.save(path)
+    assert generator.hide_home_town(path) is True
+    doc = Document(path)
+    assert [p.text for p in doc.paragraphs] == [
+        'Switzerland', 'Example AG, Switzerland', 'Jane Doe\nExample AG\n\nLe 1er décembre 2026',
+        'From Sion, I follow your work closely.']
+    assert all(r.bold for r in doc.paragraphs[0].runs)
+    assert generator.hide_home_town(path) is False
+
+
+def test_refresh_dates_changes_the_letter_and_the_names(tmp_path, monkeypatch):
+    """Refresh dates: today's date in the letter and in the file and folder
+    names; the CV is only renamed, and only the letter is converted again."""
+    import datetime
+    import os
+    from docx import Document
+    import generator
+    monkeypatch.setattr(generator, 'OUTPUT_DIR', str(tmp_path))
+    folder = tmp_path / '20260105_Example_job-1'
+    folder.mkdir()
+    old, new = datetime.date(2026, 1, 5), datetime.date(2026, 2, 1)
+    letter = Document()
+    letter.add_paragraph('Example AG\n\nSion, le 5 janvier 2026')
+    letter.add_paragraph('Madame, Monsieur,')
+    letter.save(str(folder / '20260105_Example_CoverLetter.docx'))
+    Document().save(str(folder / '20260105_Example_CV.docx'))
+    (folder / '20260105_Example_CV.pdf').write_bytes(b'cv')
+    (folder / '20260105_Example_CoverLetter.pdf').write_bytes(b'old')
+    (folder / 'job-1_run.json').write_text('{}')
+    converted = []
+
+    def convert(path):
+        converted.append(os.path.basename(path))
+        open(os.path.splitext(path)[0] + '.pdf', 'wb').write(b'new')
+
+    result = generator.refresh_dates('job-1', today=new, convert=convert)
+    assert result['changed'] and result['folder'] == '20260201_Example_job-1' and not result['note']
+    assert converted == ['20260105_Example_CoverLetter.docx']
+    now = tmp_path / '20260201_Example_job-1'
+    assert sorted(os.listdir(now)) == ['20260201_Example_CV.docx', '20260201_Example_CV.pdf',
+                                       '20260201_Example_CoverLetter.docx', '20260201_Example_CoverLetter.pdf',
+                                       'job-1_run.json']
+    assert (now / '20260201_Example_CoverLetter.pdf').read_bytes() == b'new'
+    assert (now / '20260201_Example_CV.pdf').read_bytes() == b'cv'
+    text = Document(str(now / '20260201_Example_CoverLetter.docx')).paragraphs[0].text
+    assert text.endswith('Sion, le 1er février 2026') and 'janvier' not in text
+    # A second time the same day: nothing to do.
+    assert generator.refresh_dates('job-1', today=new, convert=convert)['changed'] is False
+    assert len(converted) == 1
+
+
+def test_refresh_dates_numeric_date_and_no_documents(tmp_path, monkeypatch):
+    import datetime
+    from docx import Document
+    import pytest
+    import generator
+    monkeypatch.setattr(generator, 'OUTPUT_DIR', str(tmp_path))
+    with pytest.raises(ValueError):
+        generator.refresh_dates('job-2')
+    path = tmp_path / 'letter.docx'
+    doc = Document()
+    doc.add_paragraph('05.01.2026')
+    doc.add_paragraph('I started on 05.01.2025.')
+    doc.save(str(path))
+    assert generator.redate_docx(str(path), datetime.date(2026, 1, 5), datetime.date(2026, 2, 1)) == 1
+    assert [p.text for p in Document(str(path)).paragraphs] == ['01.02.2026', 'I started on 05.01.2025.']

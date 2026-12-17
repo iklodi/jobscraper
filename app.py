@@ -75,9 +75,10 @@ CARD_COLUMNS = (
     'job_id', 'title', 'company', 'location', 'link', 'score', 'status', 'created_at',
     'estimated_salary', 'is_recruiter', 'is_promoted', 'apply_url', 'apply_type', 'source',
     'jd_language', 'hiring_manager_name', 'fetch_attempts', 'track', 'scored_by', 'salary_annual',
-    'country',
+    'country', 'deadline',
 )
-DETAIL_COLUMNS = CARD_COLUMNS + ('reasoning', 'description', 'application_notes', 'factor_scores')
+DETAIL_COLUMNS = CARD_COLUMNS + ('reasoning', 'description', 'application_notes', 'factor_scores',
+                                 'likely_clients')
 
 # applied_at: when the job actually moved to Applied. Older rows predate
 # job_history, so fall back to the last thing that happened to them and
@@ -480,6 +481,42 @@ def record_request(job_id, event, instructions=None, **choices):
                  (job_id, event, '\n'.join(lines) or None, datetime.datetime.now()))
     conn.commit()
     conn.close()
+
+
+@app.route('/api/jobs/<job_id>/refresh-dates', methods=['POST'])
+def refresh_dates(job_id):
+    """Today's date in the existing cover letter and in the documents' file
+    names, without writing anything again (generator.refresh_dates)."""
+    import importlib
+    import generator
+    import locales
+    if busy_job(job_id, db.get_job_status(job_id)):
+        return jsonify({'success': False, 'error': 'A background run holds this job. Try again when it is done.'}), 409
+    mark_writing([job_id])
+    with _writing_lock:
+        WRITING_STEPS[job_id] = []
+    try:
+        importlib.reload(locales)
+        importlib.reload(generator)
+        result = generator.refresh_dates(job_id, on_progress=lambda message: writing_step(job_id, message))
+    except ValueError as e:
+        return jsonify({'success': False, 'error': str(e)}), 404
+    except Exception as e:
+        return jsonify({'success': False, 'error': str(e)[:200]}), 500
+    finally:
+        mark_writing([job_id], on=False)
+    note = 'Dates refreshed in the cover letter and the file names.' if result['changed'] \
+        else 'The documents already carry today\'s date.'
+    if result['note']:
+        note += ' Note: ' + result['note'] + '.'
+    if result['changed'] or result['note']:
+        import datetime
+        conn = db.get_connection()
+        conn.execute("INSERT INTO job_history (job_id, event_type, note, created_at) VALUES (?, 'note_added', ?, ?)",
+                     (job_id, note, datetime.datetime.now()))
+        conn.commit()
+        conn.close()
+    return jsonify({'success': True, 'changed': result['changed'], 'message': note})
 
 
 @app.route('/api/jobs/<job_id>/regenerate', methods=['POST'])

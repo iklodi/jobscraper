@@ -269,3 +269,61 @@ def test_a_fully_location_is_a_fully_remote_job(monkeypatch):
     assert seen['location'].startswith('Fully remote') and 'Valais' not in seen['location']
     assert result['work_arrangement'] == 'remote' and result['region'] is None
     assert 'Location mismatch' not in result['reasoning'] and result['factors']['location'] == 80
+
+
+def test_a_recruiters_end_client_guess_is_kept_only_for_recruiters(tmp_path, monkeypatch):
+    import db
+    assert evaluate.likely_clients({'is_recruiter': True, 'likely_clients': ' Example Energy  or Example Power\n(utility) '}) \
+        == 'Example Energy or Example Power (utility)'
+    assert evaluate.likely_clients({'is_recruiter': False, 'likely_clients': 'Example Energy'}) is None
+    assert evaluate.likely_clients({'is_recruiter': True, 'likely_clients': 'Unknown'}) is None
+    assert evaluate.likely_clients({'is_recruiter': True}) is None
+    assert 'likely_clients' in evaluate.EVAL_SCHEMA['properties']
+    assert '"likely_clients"' in evaluate.load_prompt('eval_prompt.txt')
+    monkeypatch.setattr(db, 'DB_FILE', str(tmp_path / 'jobs.db'))
+    db.init_db()
+    db.add_job('1', 'Architect', 'Example Staffing', '', 'text', 'x')
+    db.set_likely_clients('1', 'Example Energy (utility)')
+    conn = db.get_connection()
+    assert conn.execute("SELECT likely_clients FROM jobs WHERE job_id = '1'").fetchone()[0] == 'Example Energy (utility)'
+    conn.close()
+    db.set_likely_clients('1', None)
+    conn = db.get_connection()
+    assert conn.execute("SELECT likely_clients FROM jobs WHERE job_id = '1'").fetchone()[0] is None
+    conn.close()
+
+
+def test_a_closing_date_is_checked_and_given_its_year():
+    assert evaluate.deadline('2026-12-16', '2026-12-01 03:00:00') == '2026-12-16'
+    assert evaluate.deadline('0000-12-16', '2026-12-01') == '2026-12-16', 'no year: the next such day'
+    assert evaluate.deadline('0000-01-15', '2026-12-01') == '2027-01-15'
+    assert evaluate.deadline('2026-11-20', '2026-12-01') == '2026-11-20', 'already passed when added'
+    for bad in (None, '', 'soon', '2026-02-31', '2019-05-01', '2031-01-01'):
+        assert evaluate.deadline(bad, '2026-12-01') is None
+    assert 'application_deadline' in evaluate.EVAL_SCHEMA['properties']
+    assert '"application_deadline"' in evaluate.load_prompt('eval_prompt.txt')
+
+
+def test_deadlines_are_filled_for_adverts_that_announce_one(tmp_path, monkeypatch):
+    import db
+    monkeypatch.setattr(db, 'DB_FILE', str(tmp_path / 'jobs.db'))
+    db.init_db()
+    db.add_job('1', 'Architect', 'Example AG', '', 'Great role. ' * 30 + 'Délai de candidature : 13.12.2026.', 'x')
+    db.add_job('2', 'Manager', 'Example SA', '', 'You plan projects and meet their goals.', 'y')
+    db.add_job('3', 'Lead', 'Example Ltd', '', 'Apply by 16 December.', 'z')
+    conn = db.get_connection()
+    conn.execute("UPDATE jobs SET status = 'approved', created_at = '2026-12-01 03:00:00'")
+    conn.commit()
+    conn.close()
+    asked = []
+
+    def ask(prompt):
+        asked.append(prompt)
+        return {'deadlines': [{'id': '1', 'date': '2026-12-13'}, {'id': '3', 'date': '0000-12-16'},
+                              {'id': '2', 'date': '2026-12-20'}, {'id': '9', 'date': '2026-12-20'}]}
+    assert evaluate.fill_deadlines(('approved',), ask=ask) == 2
+    assert len(asked) == 1 and 'id: 2' not in asked[0], 'only adverts with deadline wording are asked about'
+    conn = db.get_connection()
+    assert dict(conn.execute('SELECT job_id, deadline FROM jobs')) == {'1': '2026-12-13', '2': None, '3': '2026-12-16'}
+    conn.close()
+    assert evaluate.fill_deadlines(('approved',), ask=ask) == 0 and len(asked) == 1

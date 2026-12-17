@@ -653,6 +653,22 @@ function jobSource(job) {
 }
 
 // The tags a card shows. The detail view shows these too, plus the rest.
+// The advert's closing date, in red, while the application is still to be
+// sent: "Apply by 16 Dec", "Deadline today", "Deadline passed 13 Dec".
+function deadlineTag(job) {
+    if (!job.deadline || ['applied', 'interviewing', 'declined', 'rejected', 'scored'].includes(job.status)) return '';
+    const day = new Date(job.deadline + 'T00:00:00');
+    if (isNaN(day)) return '';
+    const today = new Date(); today.setHours(0, 0, 0, 0);
+    const days = Math.round((day - today) / 86400000);
+    const date = day.toLocaleDateString(undefined, { day: 'numeric', month: 'short',
+        ...(day.getFullYear() !== today.getFullYear() ? { year: 'numeric' } : {}) });
+    const text = days < 0 ? `Deadline passed ${date}` : days === 0 ? 'Deadline today'
+        : days === 1 ? `Apply by tomorrow, ${date}` : `Apply by ${date}`;
+    const title = days < 0 ? 'The closing date in the advert has passed' : `Closing date in the advert: ${days} day${days === 1 ? '' : 's'} left`;
+    return `<span class="meta-tag meta-deadline${days < 0 ? ' meta-deadline-passed' : ''}" title="${title}">⏰ ${text}</span>`;
+}
+
 function jobMetaTags(job, columnStatus) {
     const salaryStr = job.estimated_salary ? job.estimated_salary : 'Unknown';
     const recruiterStr = job.is_recruiter ? '🤝 Recruiter' : (job.is_recruiter === 0 ? '🎯 Direct' : '');
@@ -675,6 +691,7 @@ function jobMetaTags(job, columnStatus) {
     if (job.applying || job.status === 'applying') metaHtml += `<span class="meta-tag meta-writing" title="The applier is filling this job's form now">⏳ Applying...</span>`;
     if (job.apply_queued && !job.applying) metaHtml += `<span class="meta-tag meta-writing" title="Waiting its turn: the applier takes it when the job before it is done">⏳ Queued for the applier</span>`;
     if (job.status === 'easy_apply') metaHtml += `<span class="meta-tag meta-easy" title="Easy Apply is never automated">✋ Easy Apply - by hand</span>`;
+    metaHtml += deadlineTag(job);
     if (job.status === 'failed') metaHtml += `<span class="meta-tag meta-failed" title="The application could not be filled or sent; the job's notes say why">✗ Failed</span>`;
     if (job.status === 'ready_to_submit') metaHtml += `<span class="meta-tag meta-filled" title="The applier filled the form; it is open in Chrome, waiting for you to check and send it">📝 Form filled - send it in Chrome</span>`;
     // On the Applied board the date that matters is when it went out.
@@ -927,6 +944,7 @@ function renderJobDetails(job) {
                 <div style="display: flex; gap: 10px; flex-wrap: wrap;">
                     <button class="btn btn-primary" onclick="showRegenOptions('${job.job_id}', 'regenerate')">Regenerate Assets</button>
                     <button class="btn" onclick="showRegenOptions('${job.job_id}', 'reevaluate')">Re-evaluate Job</button>
+                    ${(job.files || []).some(f => f.name.endsWith('.docx')) ? `<button class="btn" onclick="refreshDates('${job.job_id}', this)" title="Puts today's date in the existing cover letter and in the file names. Nothing is written again.">Refresh dates</button>` : ''}
                 </div>
                 <div id="regen-options-${job.job_id}" style="display: none; margin-top: 15px;">
                     <div class="regen-languages" id="regen-languages-${job.job_id}">
@@ -1047,6 +1065,7 @@ function renderJobDetails(job) {
         
         <div class="detail-section">
             <h4>AI Reasoning</h4>
+            ${job.likely_clients ? `<p class="likely-clients" title="The recruiter does not name its client: the scorer's guess from the advert, not a fact">🕵️ <strong>Likely end client (a guess):</strong> ${String(job.likely_clients).replace(/&/g, '&amp;').replace(/</g, '&lt;')}</p>` : ''}
             ${reasoningHtml(job.reasoning)}
             ${factorBreakdown(job)}
         </div>
@@ -1139,6 +1158,24 @@ window.showRegenOptions = function(jobId, mode) {
     document.getElementById(`regen-languages-${jobId}`).style.display = mode === 'regenerate' ? '' : 'none';
     document.getElementById(`regen-mode-${jobId}`).value = mode;
     document.getElementById(`regen-submit-btn-${jobId}`).innerText = mode === 'regenerate' ? 'Start Regeneration' : 'Start Re-evaluation';
+}
+
+// Today's date in the existing letter and the file names: no rewriting.
+window.refreshDates = async function(jobId, btn) {
+    const label = btn.innerText;
+    btn.disabled = true;
+    btn.innerText = 'Refreshing dates...';
+    try {
+        const res = await fetch(`/api/jobs/${jobId}/refresh-dates`, { method: 'POST' });
+        const data = await res.json();
+        if (!data.success) alert(data.error || 'The dates could not be refreshed.');
+        else if (!data.changed || /Note:/.test(data.message)) alert(data.message);
+    } catch (e) {
+        alert('The dates could not be refreshed: ' + e);
+    }
+    btn.disabled = false;
+    btn.innerText = label;
+    openJobDetails(jobId);
 }
 
 window.submitRegen = async function(jobId) {
@@ -2487,8 +2524,11 @@ const SORT_KEYS = {
     added: job => job.created_at || null,
     score: job => (job.score != null && job.score !== '' ? Number(job.score) : null),
     salary: annualSalary,
+    deadline: job => job.deadline || null,
 };
-const SORT_LABELS = { updated: 'Changed', added: 'Added', score: 'Score', salary: 'Salary' };
+const SORT_LABELS = { updated: 'Changed', added: 'Added', score: 'Score', salary: 'Salary', deadline: 'Deadline' };
+// Sorts only some columns offer: a closing date matters while the application is still to be sent.
+const SORT_ONLY = { deadline: ['to_apply', 'approved'] };
 
 function columnSort(column) {
     const select = column?.querySelector('.sort-select');
@@ -2502,6 +2542,12 @@ function saveColumnSort(column) {
 
 window.setColumnSort = function(control) {
     const column = control.closest('.kanban-column');
+    if (control.value === 'deadline' && control.dataset.ascending !== '1') {
+        // Soonest first is what a deadline sort is for.
+        control.dataset.ascending = '1';
+        const flip = column.querySelector('.sort-direction');
+        if (flip) { flip.textContent = '↑'; flip.title = 'Lowest / oldest first'; }
+    }
     saveColumnSort(column);
     renderBoard();
 };
@@ -2535,8 +2581,9 @@ function addSortControls() {
         select.className = 'column-filter sort-select';
         select.title = 'Sort by';
         select.innerHTML = Object.entries(SORT_LABELS)
+            .filter(([key]) => !SORT_ONLY[key] || SORT_ONLY[key].includes(column.dataset.status))
             .map(([key, label]) => `<option value="${key}">${label}</option>`).join('');
-        select.value = SORT_KEYS[saved.key] ? saved.key : 'updated';
+        select.value = SORT_KEYS[saved.key] && select.querySelector(`option[value="${saved.key}"]`) ? saved.key : 'updated';
         select.dataset.ascending = saved.ascending ? '1' : '0';
         select.onchange = () => window.setColumnSort(select);
         const flip = document.createElement('button');

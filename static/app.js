@@ -670,7 +670,10 @@ function deadlineTag(job) {
 }
 
 function jobMetaTags(job, columnStatus) {
-    const salaryStr = job.estimated_salary ? job.estimated_salary : 'Unknown';
+    // "~" marks the scorer's estimate; a figure the advert states has none.
+    const salaryRaw = job.estimated_salary ? job.estimated_salary : 'Unknown';
+    const salaryStr = (salaryRaw === 'Unknown' || Number(job.salary_stated) || /^\s*(~|≈|unknown)/i.test(salaryRaw))
+        ? salaryRaw : '~' + salaryRaw;
     const recruiterStr = job.is_recruiter ? '🤝 Recruiter' : (job.is_recruiter === 0 ? '🎯 Direct' : '');
 
     let metaHtml = '';

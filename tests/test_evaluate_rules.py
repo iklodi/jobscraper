@@ -327,3 +327,18 @@ def test_deadlines_are_filled_for_adverts_that_announce_one(tmp_path, monkeypatc
     assert dict(conn.execute('SELECT job_id, deadline FROM jobs')) == {'1': '2026-12-13', '2': None, '3': '2026-12-16'}
     conn.close()
     assert evaluate.fill_deadlines(('approved',), ask=ask) == 0 and len(asked) == 1
+
+
+def test_salary_stated_only_when_the_advert_writes_the_figure():
+    import evaluate
+    stated = evaluate.salary_stated
+    assert stated('130k-170k CHF', "Salary: CHF 130'000 - 170'000 per year")
+    assert stated('130k-170k CHF', 'We offer 130k to 170k CHF.')
+    assert stated('CHF 950-1,150/day', 'Day rate CHF 950 - 1150, 12 months')
+    assert stated('60k-80k GBP (about 70k-90k CHF)', 'Pay: £60,000 to £80,000')
+    assert stated('115.5k CHF', 'Jahreslohn 115 500 Franken')
+    # An estimate: its figures are nowhere in the advert, or only by chance.
+    assert not stated('130k-160k CHF', 'A senior role in Zurich, 100% workload.')
+    assert not stated('100k-120k CHF', 'Workload 100%, team of 120 people, 100 clients.')
+    assert not stated('130k-170k CHF', 'Up to 170k CHF for the right person.') 
+    assert not stated('Unknown', 'Salary 100k') and not stated('130k CHF', '')

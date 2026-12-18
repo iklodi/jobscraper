@@ -651,6 +651,7 @@ def run_evaluation():
             db.set_location_facts(job_id, result)
             db.set_likely_clients(job_id, likely_clients(result))
             db.set_deadline(job_id, deadline(result.get('application_deadline'), db.job_added(job_id)))
+            mark_salary_stated(job_id, estimated_salary)
         else:
             print("--> Failed to evaluate.")
             
@@ -713,6 +714,7 @@ def evaluate_single_job(job_id, custom_instructions=None):
         db.set_location_facts(job_id, result)
         db.set_likely_clients(job_id, likely_clients(result))
         db.set_deadline(job_id, deadline(result.get('application_deadline'), db.job_added(job_id)))
+        mark_salary_stated(job_id, estimated_salary)
         return True
     else:
         print("Failed to evaluate.")
@@ -837,6 +839,66 @@ SALARY_FIGURES_SCHEMA = {
         'required': ['id', 'annual']}}},
     'required': ['figures'],
 }
+def salary_stated(estimate, description):
+    """Whether the pay figure is the advert's own: every number of the
+    estimate ("130k-170k CHF", "CHF 950-1,150/day"; a conversion in brackets
+    aside) is written in the advert, in any usual form (130k, 130'000,
+    130 000, 130.000). Otherwise the figure is the scorer's estimate, which
+    the board marks with "~"."""
+    import re
+    text = re.sub(r'\(.*?\)', ' ', str(estimate or ''))
+    advert = str(description or '').replace('\u00a0', ' ').replace('\u202f', ' ').replace('\u2019', "'")
+    found = re.findall(r"(?<![\w.,'])(\d{1,3}(?:[,'.]\d{3})+|\d+(?:\.\d+)?)\s*(k\b)?", text, flags=re.I)
+    values = []
+    for digits, kilo in found:
+        if re.fullmatch(r"\d{1,3}(?:[,'.]\d{3})+", digits):
+            number = float(re.sub(r"[,'.]", '', digits))
+        else:
+            number = float(digits)
+        values.append(int(round(number * (1000 if kilo else 1))))
+    values = [v for v in values if v >= 10]
+    if not values or not advert:
+        return False
+
+    def written(value):
+        forms = [str(value)]
+        if value >= 1000:
+            head, tail = divmod(value, 1000)
+            forms = [rf"{head}[ ',.]?{tail:03d}"]
+            if tail == 0:
+                forms.append(rf'{head}\s?k\b')
+            elif tail % 100 == 0:
+                forms.append(rf'{head}[.,]{tail // 100}\s?k\b')
+        return any(re.search(rf"(?<![\d.,'])(?:{form})(?![\d%]|[.,']\d)", advert, flags=re.I) for form in forms)
+    return all(written(v) for v in values)
+
+
+def mark_salary_stated(job_id, estimate):
+    """Store whether the job's salary figure is the advert's own."""
+    conn = db.get_connection()
+    row = conn.execute('SELECT description FROM jobs WHERE job_id = ?', (job_id,)).fetchone()
+    conn.execute('UPDATE jobs SET salary_stated = ? WHERE job_id = ?',
+                 (int(salary_stated(estimate, row[0] if row else '')), job_id))
+    conn.commit()
+    conn.close()
+
+
+def fill_salary_stated():
+    """Mark, for every job with a salary estimate, whether the advert states
+    it (`salary_stated`). No model is asked. Returns how many are stated."""
+    conn = db.get_connection()
+    rows = conn.execute("SELECT job_id, estimated_salary, description FROM jobs "
+                        "WHERE COALESCE(TRIM(estimated_salary), '') != ''").fetchall()
+    stated = 0
+    for job_id, estimate, description in rows:
+        flag = salary_stated(estimate, description)
+        stated += flag
+        conn.execute('UPDATE jobs SET salary_stated = ? WHERE job_id = ?', (int(flag), job_id))
+    conn.commit()
+    conn.close()
+    return f'{stated} of {len(rows)} salary figures come from the advert'
+
+
 SALARY_FIGURES_PROMPT = """Each line below is a salary estimate for a job, written by a recruiter. For each,
 give "annual": one number - the middle of the range, as an annual gross amount
 converted to {currency} at current exchange rates (a day rate times 200 working
@@ -887,6 +949,13 @@ if __name__ == '__main__':
         load_dotenv(override=True)
         db.init_db()
         print(fill_salary_figures(None if '--all' in sys.argv else ACTIVE_STATUSES + ('new',)))
+        sys.exit()
+    if '--salary-stated' in sys.argv:
+        # Which salary figures are the advert's own (no "~" on the board).
+        from dotenv import load_dotenv
+        load_dotenv(override=True)
+        db.init_db()
+        print(fill_salary_stated())
         sys.exit()
     if '--deadlines' in sys.argv:
         # Closing dates for jobs scored before they were read; --all for every job.

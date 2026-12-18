@@ -294,6 +294,10 @@ into the prompt as `{min_score}` — so the board threshold and the score from
 which the model is asked for the recruiter flag, hiring manager and language
 cannot drift apart. The salary estimate is asked for every job, whatever it
 scores: a job added by link lands on To Do even at 2/10, and should show one.
+Whether that figure is the advert's own is decided in code, not asked
+(`evaluate.salary_stated`: every number of the estimate is written in the
+advert) and stored as `salary_stated`; the board puts "~" before any other
+figure. `python evaluate.py --salary-stated` marks every job again.
 For a recruiter's advert that does not name its client the model also gives
 `likely_clients`, a one-line best guess (up to three names and the clue),
 kept only when the recruiter flag is set (`evaluate.likely_clients`), stored

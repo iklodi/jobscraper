@@ -114,7 +114,7 @@ def init_db():
     # whose weight set was used (scoring.py).
     # salary_annual: the scorer's pay estimate as one annual figure in
     # SALARY_CURRENCY, for sorting the board by pay.
-    for column in ('factor_scores TEXT', 'scored_by TEXT', 'salary_annual REAL', 'apply_type TEXT', 'fetch_attempts INTEGER DEFAULT 0', 'apply_url TEXT',
+    for column in ('factor_scores TEXT', 'scored_by TEXT', 'salary_annual REAL', 'salary_stated INTEGER', 'apply_type TEXT', 'fetch_attempts INTEGER DEFAULT 0', 'apply_url TEXT',
                    'snippet TEXT', 'track TEXT', 'work_arrangement TEXT', 'country TEXT', 'region TEXT',
                    'likely_clients TEXT',
                    'deadline TEXT'):                # the advert's closing date, YYYY-MM-DD          # a recruiter's unnamed end client, guessed by the scorer

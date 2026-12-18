@@ -75,7 +75,7 @@ CARD_COLUMNS = (
     'job_id', 'title', 'company', 'location', 'link', 'score', 'status', 'created_at',
     'estimated_salary', 'is_recruiter', 'is_promoted', 'apply_url', 'apply_type', 'source',
     'jd_language', 'hiring_manager_name', 'fetch_attempts', 'track', 'scored_by', 'salary_annual',
-    'country', 'deadline',
+    'country', 'deadline', 'salary_stated',
 )
 DETAIL_COLUMNS = CARD_COLUMNS + ('reasoning', 'description', 'application_notes', 'factor_scores',
                                  'likely_clients')

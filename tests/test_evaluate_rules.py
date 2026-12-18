@@ -334,11 +334,15 @@ def test_salary_stated_only_when_the_advert_writes_the_figure():
     stated = evaluate.salary_stated
     assert stated('130k-170k CHF', "Salary: CHF 130'000 - 170'000 per year")
     assert stated('130k-170k CHF', 'We offer 130k to 170k CHF.')
+    assert not stated('45k-65k AED/month', 'A combined workforce of nearly 45,000 individuals.')
     assert stated('CHF 950-1,150/day', 'Day rate CHF 950 - 1150, 12 months')
     assert stated('60k-80k GBP (about 70k-90k CHF)', 'Pay: £60,000 to £80,000')
     assert stated('115.5k CHF', 'Jahreslohn 115 500 Franken')
     # An estimate: its figures are nowhere in the advert, or only by chance.
     assert not stated('130k-160k CHF', 'A senior role in Zurich, 100% workload.')
     assert not stated('100k-120k CHF', 'Workload 100%, team of 120 people, 100 clients.')
-    assert not stated('130k-170k CHF', 'Up to 170k CHF for the right person.') 
+    # One end of a range is enough.
+    assert stated('130k-170k CHF', 'Up to 170k CHF for the right person.')
+    assert stated('700-900 EUR/day', 'Day rate up to EUR 900')
+    assert not stated('700-900 EUR/day', 'A firm of 900 people in 12 countries.')
     assert not stated('Unknown', 'Salary 100k') and not stated('130k CHF', '')

@@ -839,11 +839,17 @@ SALARY_FIGURES_SCHEMA = {
         'required': ['id', 'annual']}}},
     'required': ['figures'],
 }
+PAY_WORDS = re.compile(r"chf|eur|usd|gbp|aed|sar|fr\.|[€$£]|/\s?(?:day|hour|h|jour|tag|std)\b|per (?:day|hour)|"
+                       r"par (?:jour|heure)|pro (?:tag|stunde)|day rate|daily rate|tagessatz|tjm|taux journalier|"
+                       r"salary|salaire|lohn|gehalt|\bpay\b|compensa|r[ée]mun[ée]ra|verg[üu]tung|brutto|gross|"
+                       r"p\.a\.|per (?:year|annum|month)|par (?:an|mois)|pro (?:jahr|monat)|\bOTE\b", re.I)
+
+
 def salary_stated(estimate, description):
-    """Whether the pay figure is the advert's own: every number of the
-    estimate ("130k-170k CHF", "CHF 950-1,150/day"; a conversion in brackets
-    aside) is written in the advert, in any usual form (130k, 130'000,
-    130 000, 130.000). Otherwise the figure is the scorer's estimate, which
+    """Whether the pay figure is the advert's own: a number of the estimate
+    ("130k-170k CHF", "CHF 950-1,150/day"; a conversion in brackets aside)
+    is written in the advert, in any usual form (130k, 130'000, 130 000,
+    130.000). One end of a range is enough ("up to 170k"). Otherwise the figure is the scorer's estimate, which
     the board marks with "~"."""
     import re
     text = re.sub(r'\(.*?\)', ' ', str(estimate or ''))
@@ -869,8 +875,14 @@ def salary_stated(estimate, description):
                 forms.append(rf'{head}\s?k\b')
             elif tail % 100 == 0:
                 forms.append(rf'{head}[.,]{tail // 100}\s?k\b')
-        return any(re.search(rf"(?<![\d.,'])(?:{form})(?![\d%]|[.,']\d)", advert, flags=re.I) for form in forms)
-    return all(written(v) for v in values)
+        for form in forms:
+            for hit in re.finditer(rf"(?<![\d.,'])(?:{form})(?![\d%]|[.,']\d)", advert, flags=re.I):
+                # Only beside words of pay: "45,000" alone may be a headcount.
+                around = advert[max(0, hit.start() - 40):hit.end() + 40]
+                if PAY_WORDS.search(around):
+                    return True
+        return False
+    return any(written(v) for v in values)
 
 
 def mark_salary_stated(job_id, estimate):

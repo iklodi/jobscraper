@@ -76,7 +76,7 @@ def links(message):
         payload = part.get_payload(decode=True)
         if payload is None:
             continue
-        body = payload.decode(part.get_content_charset() or 'utf-8', errors='replace')
+        body = alerts.part_text(part, payload)
         if part.get_content_type() == 'text/html' and rich is None:
             rich = body
         elif part.get_content_type() == 'text/plain' and plain is None:

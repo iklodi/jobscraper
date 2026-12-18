@@ -106,6 +106,15 @@ class _TextOfHtml:
 html_to_text = _TextOfHtml()
 
 
+def part_text(part, payload):
+    """A part's bytes as text. A charset Python does not know ("binary", a
+    typing error) is read as UTF-8 rather than failing the whole folder."""
+    try:
+        return payload.decode(part.get_content_charset() or 'utf-8', errors='replace')
+    except LookupError:
+        return payload.decode('utf-8', errors='replace')
+
+
 def message_text(message):
     """The text/plain body of an email, or text made from its HTML."""
     plain = rich = None
@@ -115,7 +124,7 @@ def message_text(message):
         payload = part.get_payload(decode=True)
         if payload is None:
             continue
-        body = payload.decode(part.get_content_charset() or 'utf-8', errors='replace')
+        body = part_text(part, payload)
         if part.get_content_type() == 'text/plain' and plain is None:
             plain = body
         elif part.get_content_type() == 'text/html' and rich is None:

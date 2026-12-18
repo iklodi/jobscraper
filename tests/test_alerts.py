@@ -217,3 +217,14 @@ def test_without_the_setting_nothing_is_flagged(scratch_db, monkeypatch):
     mailbox = FakeIMAP([make_mail(read('alert_digest.txt'), '<a@example.com>')])
     alerts.ingest_alerts(imap_factory=mailbox)
     assert mailbox.stored == [] and FakeIMAP.selected_readonly is True
+
+
+def test_a_part_with_an_unknown_charset_is_still_read():
+    """A decline email declared charset="binary": Python knows no such
+    encoding, and the whole folder failed on it."""
+    import email
+    import alerts
+    raw = (b'From: jobs@example.com\r\nSubject: Your application\r\nMIME-Version: 1.0\r\n'
+           b'Content-Type: text/plain; charset="binary"\r\nContent-Transfer-Encoding: 8bit\r\n\r\n'
+           + 'Nous avons retenu une autre candidature, désolés.'.encode('utf-8'))
+    assert 'désolés' in alerts.message_text(email.message_from_bytes(raw))

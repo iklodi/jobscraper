@@ -105,7 +105,7 @@ def _raw_text(message):
         if part.get_content_maintype() == 'text':
             payload = part.get_payload(decode=True)
             if payload:
-                parts.append(payload.decode(part.get_content_charset() or 'utf-8', errors='replace'))
+                parts.append(alerts.part_text(part, payload))
     return '\n'.join(parts)
 
 

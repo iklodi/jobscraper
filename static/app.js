@@ -948,6 +948,7 @@ function renderJobDetails(job) {
                     <button class="btn btn-primary" onclick="showRegenOptions('${job.job_id}', 'regenerate')">Regenerate Assets</button>
                     <button class="btn" onclick="showRegenOptions('${job.job_id}', 'reevaluate')">Re-evaluate Job</button>
                     ${(job.files || []).some(f => f.name.endsWith('.docx')) ? `<button class="btn" onclick="refreshDates('${job.job_id}', this)" title="Puts today's date in the existing cover letter and in the file names. Nothing is written again.">Refresh dates</button>` : ''}
+                    ${(job.files || []).some(f => f.name.endsWith('.docx')) ? `<button class="btn" onclick="convertPdf('${job.job_id}', this)" title="Makes the PDFs again from the Word documents as they are now, for example after editing them by hand. Nothing is rewritten.">Convert to PDF</button>` : ''}
                 </div>
                 <div id="regen-options-${job.job_id}" style="display: none; margin-top: 15px;">
                     <div class="regen-languages" id="regen-languages-${job.job_id}">
@@ -1161,6 +1162,23 @@ window.showRegenOptions = function(jobId, mode) {
     document.getElementById(`regen-languages-${jobId}`).style.display = mode === 'regenerate' ? '' : 'none';
     document.getElementById(`regen-mode-${jobId}`).value = mode;
     document.getElementById(`regen-submit-btn-${jobId}`).innerText = mode === 'regenerate' ? 'Start Regeneration' : 'Start Re-evaluation';
+}
+
+// The PDFs again from the Word documents as they are: no rewriting.
+window.convertPdf = async function(jobId, btn) {
+    const label = btn.innerText;
+    btn.disabled = true;
+    btn.innerText = 'Converting...';
+    try {
+        const res = await fetch(`/api/jobs/${jobId}/convert-pdf`, { method: 'POST' });
+        const data = await res.json();
+        if (!data.success) alert(data.error || 'The documents could not be converted.');
+    } catch (e) {
+        alert('The documents could not be converted: ' + e);
+    }
+    btn.disabled = false;
+    btn.innerText = label;
+    openJobDetails(jobId);
 }
 
 // Today's date in the existing letter and the file names: no rewriting.

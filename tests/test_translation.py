@@ -521,3 +521,23 @@ def test_refresh_dates_numeric_date_and_no_documents(tmp_path, monkeypatch):
     doc.save(str(path))
     assert generator.redate_docx(str(path), datetime.date(2026, 1, 5), datetime.date(2026, 2, 1)) == 1
     assert [p.text for p in Document(str(path)).paragraphs] == ['01.02.2026', 'I started on 05.01.2025.']
+
+
+def test_convert_existing_only_converts_the_word_documents(tmp_path, monkeypatch):
+    import os
+    import pytest
+    import generator
+    monkeypatch.setattr(generator, 'OUTPUT_DIR', str(tmp_path))
+    with pytest.raises(ValueError):
+        generator.convert_existing('job-3')
+    folder = tmp_path / '20260105_Example_job-3'
+    folder.mkdir()
+    for name in ('20260105_Example_CV.docx', '20260105_Example_CoverLetter.docx', 'notes.docx',
+                 '~$260105_Example_CV.docx', '20260105_Example_CV.md'):
+        (folder / name).write_bytes(b'x')
+    seen = []
+    result = generator.convert_existing('job-3', convert=lambda path: seen.append(os.path.basename(path)))
+    assert seen == result['converted'] == ['20260105_Example_CV.docx', '20260105_Example_CoverLetter.docx']
+    assert not result['note']
+    assert sorted(os.listdir(folder)) == sorted(['20260105_Example_CV.docx', '20260105_Example_CoverLetter.docx',
+                                                 'notes.docx', '~$260105_Example_CV.docx', '20260105_Example_CV.md'])

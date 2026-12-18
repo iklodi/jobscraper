@@ -363,7 +363,9 @@ after all when the job has none. **Refresh dates** (`refresh_dates`,
 `/api/jobs/<id>/refresh-dates`) writes nothing again: it puts today's date
 in the existing letter (`redate_docx`, which looks for the day the files are
 named after, in every form `date_forms` knows), converts that letter again,
-and renames the CV's and the letter's files and the folder. The CV is written in English and
+and renames the CV's and the letter's files and the folder. **Convert to PDF**
+(`convert_existing`, `/api/jobs/<id>/convert-pdf`) only makes the PDFs again
+from the Word documents as they are, for documents edited by hand. The CV is written in English and
 then translated stretch by stretch of
 formatting (`translate_docx`); a letter not in English gets its header -
 "Hiring Team", country names, the sender band's text box - translated on the

@@ -519,6 +519,38 @@ def refresh_dates(job_id):
     return jsonify({'success': True, 'changed': result['changed'], 'message': note})
 
 
+@app.route('/api/jobs/<job_id>/convert-pdf', methods=['POST'])
+def convert_pdf(job_id):
+    """The job's existing Word documents as PDFs again, nothing rewritten
+    (generator.convert_existing): for documents edited by hand."""
+    import datetime
+    import importlib
+    import generator
+    if busy_job(job_id, db.get_job_status(job_id)):
+        return jsonify({'success': False, 'error': 'A background run holds this job. Try again when it is done.'}), 409
+    mark_writing([job_id])
+    with _writing_lock:
+        WRITING_STEPS[job_id] = []
+    try:
+        importlib.reload(generator)
+        result = generator.convert_existing(job_id, on_progress=lambda message: writing_step(job_id, message))
+    except ValueError as e:
+        return jsonify({'success': False, 'error': str(e)}), 404
+    except Exception as e:
+        return jsonify({'success': False, 'error': str(e)[:200]}), 500
+    finally:
+        mark_writing([job_id], on=False)
+    note = f"PDFs made again from the Word documents ({len(result['converted'])})."
+    if result['note']:
+        note += ' Note: ' + result['note'] + '.'
+    conn = db.get_connection()
+    conn.execute("INSERT INTO job_history (job_id, event_type, note, created_at) VALUES (?, 'note_added', ?, ?)",
+                 (job_id, note, datetime.datetime.now()))
+    conn.commit()
+    conn.close()
+    return jsonify({'success': not result['note'], 'message': note, 'error': note if result['note'] else None})
+
+
 @app.route('/api/jobs/<job_id>/regenerate', methods=['POST'])
 def regenerate_job(job_id):
     """Write the job's documents again. Its status does not change: the card

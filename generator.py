@@ -1494,6 +1494,43 @@ def refresh_dates(job_id, today=None, convert=None, on_progress=None):
     return {'changed': changed, 'folder': folder, 'renamed': renamed, 'note': '; '.join(notes)}
 
 
+def convert_existing(job_id, convert=None, on_progress=None):
+    """Convert the job's existing .docx documents (the CV and the letter,
+    as they are now - edited by hand, say) to PDF again, writing nothing
+    else; a dossier PDF, when there is one, is rebuilt from them. Returns
+    {'converted': [names], 'note'}; raises ValueError without documents."""
+    convert = convert or convert_to_pdf_libreoffice
+    step = on_progress or (lambda message: None)
+    folders = [d for d in (os.listdir(OUTPUT_DIR) if os.path.isdir(OUTPUT_DIR) else [])
+               if d.endswith(f'_{job_id}') and os.path.isdir(os.path.join(OUTPUT_DIR, d))]
+    job_dir = os.path.join(OUTPUT_DIR, sorted(folders)[-1]) if folders else None
+    words = '|'.join(term for terms in DOCUMENT_KINDS.values() for term in terms)
+    names = sorted(f for f in (os.listdir(job_dir) if job_dir else [])
+                   if f.endswith('.docx') and not f.startswith(('~', '.'))
+                   and re.search(rf'(?:^|_)(?:{words})(?=_|\.)', f))
+    if not names:
+        raise ValueError('This job has no Word documents to convert.')
+    converted, notes = [], []
+    for name in names:
+        step(f'Converting {name} to PDF')
+        try:
+            convert(os.path.join(job_dir, name))
+            converted.append(name)
+        except Exception as e:
+            notes.append(f'no PDF of {name} ({e})')
+    files = os.listdir(job_dir)
+    pdf_of = lambda kind: next((os.path.join(job_dir, f) for f in files if f.endswith('.pdf') and re.search(
+        rf"(?:^|_)(?:{'|'.join(DOCUMENT_KINDS[kind])})(?=_|\.)", f)), None)
+    for name in [f for f in files if f.endswith('.pdf') and re.search(r'(?:^|_)Dossier(?=_|\.)', f)]:
+        if converted and pdf_of('cover_letter') and pdf_of('cv'):
+            step('Building the application dossier PDF again')
+            try:
+                build_dossier(os.path.join(job_dir, name), pdf_of('cover_letter'), pdf_of('cv'), load_profile())
+            except Exception as e:
+                notes.append(f'the dossier PDF was not rebuilt ({e})')
+    return {'converted': converted, 'note': '; '.join(notes)}
+
+
 def drop_previous(job_id):
     import shutil
     if os.path.isdir(_previous_dir()):

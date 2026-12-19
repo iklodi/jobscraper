@@ -94,3 +94,10 @@ def test_the_company_comes_from_the_site_when_not_given():
     assert lp.company_for(entry, "Offres d'emploi pour Etat de Exemple") == 'Etat de Exemple'
     assert lp.company_for(entry, 'Example | Careers') == 'Example'
     assert lp.company_for({'url': 'https://careers.example.com/x', 'company': 'Given'}, 'Other') == 'Given'
+
+
+def test_only_the_sites_own_refusals_count():
+    import listing_pages
+    same = listing_pages._same_site
+    assert same('https://api.example.org/jobs?page=2', 'https://www.example.org/jobs')
+    assert not same('https://ads.example.net/pagead/ads?x=1', 'https://www.example.org/jobs')

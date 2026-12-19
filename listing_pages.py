@@ -409,6 +409,13 @@ def _closed_note(url, what):
     return f'robots.txt closes {what} to programs ({parts.path}{"?" + "&".join(names) + "=..." if names else ""})'
 
 
+def _same_site(address, listing):
+    """Whether `address` is on the listing's own site (its host or a
+    subdomain of the same registered name, roughly: the last two labels)."""
+    tail = lambda u: '.'.join((urllib.parse.urlsplit(u).hostname or '').lower().split('.')[-2:])
+    return bool(tail(address)) and tail(address) == tail(listing)
+
+
 async def read_site(context, entry, keywords, robots, max_pages, max_searches, pause=PAUSE, ask=None):
     """Read one watched page and as many of its next pages as robots.txt
     allows: by next-page address, or by pressing the page's own Next or
@@ -422,7 +429,10 @@ async def read_site(context, entry, keywords, robots, max_pages, max_searches, p
         request = route.request
         if request.resource_type in ('document', 'xhr', 'fetch') and \
                 not await asyncio.to_thread(robots.allowed, request.url):
-            blocked.append(request.url)
+            # Only the site's own closed addresses end the paging: an advert
+            # network's refused request says nothing about the listing.
+            if _same_site(request.url, url):
+                blocked.append(request.url)
             await route.abort()
         else:
             await route.continue_()

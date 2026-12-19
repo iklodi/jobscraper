@@ -421,7 +421,7 @@ async def read_site(context, entry, keywords, robots, max_pages, max_searches, p
     allows: by next-page address, or by pressing the page's own Next or
     "more results" button, whose requests are checked like any address.
     Returns (company, jobs, notes, jobs listed, pages read)."""
-    notes, found, blocked = [], {}, []
+    notes, found, blocked, shapes = [], {}, [], set()
     url, pages, company, search = first_page(entry['url']), 0, entry.get('company') or '', None
     ask = ask or ask_model_for_jobs
 
@@ -446,7 +446,12 @@ async def read_site(context, entry, keywords, robots, max_pages, max_searches, p
     def take(address, data):
         jobs = ld_postings(address, data.get('ld')) or \
             job_links(address, data['anchors'] + embedded_links(data.get('embedded')))
-        new = [j for j in jobs if j['url'] not in found]
+        # Postings keep the shape the first page gave them: a page past the
+        # last result lists only the site's other links (its categories).
+        shape = lambda u: (urllib.parse.urlsplit(u).netloc, _template(urllib.parse.urlsplit(u).path))
+        if jobs and not shapes:
+            shapes.update(shape(j['url']) for j in jobs)
+        new = [j for j in jobs if j['url'] not in found and shape(j['url']) in shapes]
         for job in new:
             found[job['url']] = job
         return new
